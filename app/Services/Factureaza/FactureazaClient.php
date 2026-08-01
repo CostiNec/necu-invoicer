@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Http;
 
 class FactureazaClient
 {
-    /** @return array{id: string, companyName: string|null} */
+    /** @return list<array{id: string, companyName: string|null}> */
     public function account(): array
     {
         $data = $this->request(<<<'GRAPHQL'
@@ -84,15 +84,18 @@ class FactureazaClient
             throw new FactureazaException('Set FACTUREAZA_API_KEY in .env before submitting invoices.');
         }
 
+        $payload = ['query' => $query];
+
+        if ($variables !== []) {
+            $payload['variables'] = $variables;
+        }
+
         try {
             $response = Http::acceptJson()
                 ->asJson()
                 ->withBasicAuth(config('services.factureaza.api_key'), 'x')
                 ->timeout(20)
-                ->post(config('services.factureaza.api_url'), [
-                    'query' => $query,
-                    'variables' => $variables,
-                ]);
+                ->post(config('services.factureaza.api_url'), $payload);
         } catch (ConnectionException $exception) {
             throw new FactureazaException('Could not connect to Facturează. The invoice remains saved locally.', previous: $exception);
         }
