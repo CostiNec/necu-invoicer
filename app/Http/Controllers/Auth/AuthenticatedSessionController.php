@@ -30,7 +30,7 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(route('account'));
+        return redirect()->intended(route('companies.index'));
     }
 
     public function destroy(Request $request): RedirectResponse

@@ -1,7 +1,7 @@
 <x-layouts.app title="New invoice — {{ $company->name }}">
     @php($template = $company->invoiceTemplate)
     <section class="mx-auto max-w-4xl px-6 pb-24 pt-10 lg:px-8 lg:pt-16">
-        <a href="{{ route('account') }}" class="text-sm font-semibold text-slate-500 transition hover:text-slate-900">← Back to companies</a>
+        <a href="{{ route('companies.index') }}" class="text-sm font-semibold text-slate-500 transition hover:text-slate-900">← Back to companies</a>
         <div class="mt-7 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
             <div>
                 <p class="text-sm font-semibold text-teal-700">New invoice</p>

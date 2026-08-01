@@ -3,10 +3,11 @@
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\CompanyController;
-use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\CompanyIndexController;
 use App\Http\Controllers\FactureazaSyncController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\InvoiceEmissionController;
+use App\Http\Controllers\InvoiceIndexController;
 use App\Http\Controllers\InvoiceTemplateController;
 use Illuminate\Support\Facades\Route;
 
@@ -23,7 +24,9 @@ Route::middleware('guest')->group(function (): void {
 });
 
 Route::middleware('auth')->group(function (): void {
-    Route::get('/account', DashboardController::class)->name('account');
+    Route::redirect('/account', '/companies')->name('account');
+    Route::get('/companies', CompanyIndexController::class)->name('companies.index');
+    Route::get('/invoices', InvoiceIndexController::class)->name('invoices.index');
     Route::post('/factureaza/sync', FactureazaSyncController::class)->name('factureaza.sync');
     Route::post('/companies', [CompanyController::class, 'store'])->name('companies.store');
     Route::delete('/companies/{company}', [CompanyController::class, 'destroy'])->name('companies.destroy');

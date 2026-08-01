@@ -13,7 +13,7 @@
             </p>
             <div class="mt-9 flex flex-wrap items-center gap-4">
                 @auth
-                    <a href="{{ route('account') }}" class="rounded-full bg-slate-950 px-6 py-3.5 text-sm font-semibold text-white shadow-xl shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-slate-800">Open my account</a>
+                    <a href="{{ route('companies.index') }}" class="rounded-full bg-slate-950 px-6 py-3.5 text-sm font-semibold text-white shadow-xl shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-slate-800">Open my account</a>
                 @else
                     <a href="{{ route('register') }}" class="rounded-full bg-slate-950 px-6 py-3.5 text-sm font-semibold text-white shadow-xl shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-slate-800">Create your account</a>
                     <a href="{{ route('login') }}" class="rounded-full border border-slate-200 bg-white px-6 py-3.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:text-slate-950">I already have an account</a>

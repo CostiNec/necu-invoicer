@@ -105,7 +105,7 @@ class InvoiceController extends Controller
         $invoice->save();
 
         if ($action === 'draft') {
-            return redirect()->route('account')->with('success', 'Invoice saved as a local draft.'.$seriesAdjustment);
+            return redirect()->route('invoices.index')->with('success', 'Invoice saved as a local draft.'.$seriesAdjustment);
         }
 
         try {
@@ -123,7 +123,7 @@ class InvoiceController extends Controller
                 'submission_error' => $exception->getMessage(),
             ]);
 
-            return redirect()->route('account')->with('error', $exception->getMessage());
+            return redirect()->route('invoices.index')->with('error', $exception->getMessage());
         }
 
         $message = 'Draft created in Facturează (ID '.$invoice->factureaza_invoice_id.'). Review it, then use Emit + send to SPV.';
@@ -133,7 +133,7 @@ class InvoiceController extends Controller
             $message .= ' Annex/email preferences were saved locally and are not transmitted yet.';
         }
 
-        return redirect()->route('account')->with('success', $message);
+        return redirect()->route('invoices.index')->with('success', $message);
     }
 
     private function ensureOwnership(Request $request, Company $company): void

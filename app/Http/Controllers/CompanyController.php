@@ -23,7 +23,7 @@ class CompanyController extends Controller
 
         $request->user()->companies()->create($validated);
 
-        return redirect()->route('account')->with('success', 'Company added. Create its invoice template next.');
+        return redirect()->route('companies.index')->with('success', 'Company added. Create its invoice template next.');
     }
 
     public function destroy(Request $request, Company $company): RedirectResponse
@@ -31,7 +31,7 @@ class CompanyController extends Controller
         $this->ensureOwnership($request, $company);
         $company->delete();
 
-        return redirect()->route('account')->with('success', 'Company and its local invoice data were deleted.');
+        return redirect()->route('companies.index')->with('success', 'Company and its local invoice data were deleted.');
     }
 
     private function ensureOwnership(Request $request, Company $company): void

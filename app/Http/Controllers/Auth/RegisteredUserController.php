@@ -33,6 +33,6 @@ class RegisteredUserController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->route('account');
+        return redirect()->route('companies.index');
     }
 }

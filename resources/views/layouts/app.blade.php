@@ -22,7 +22,8 @@
 
                 <nav class="flex items-center gap-3" aria-label="Primary navigation">
                     @auth
-                        <a href="{{ route('account') }}" class="whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-white hover:text-slate-950">Invoices</a>
+                        <a href="{{ route('companies.index') }}" class="whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition {{ request()->routeIs('companies.*') ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-700 hover:bg-white hover:text-slate-950' }}">Companies</a>
+                        <a href="{{ route('invoices.index') }}" class="whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition {{ request()->routeIs('invoices.*') ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-700 hover:bg-white hover:text-slate-950' }}">Invoices</a>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
                             <button class="whitespace-nowrap rounded-full bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800">Log out</button>

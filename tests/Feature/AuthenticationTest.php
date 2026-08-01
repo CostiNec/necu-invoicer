@@ -25,7 +25,7 @@ class AuthenticationTest extends TestCase
             'password_confirmation' => 'password123',
         ]);
 
-        $response->assertRedirect(route('account'));
+        $response->assertRedirect(route('companies.index'));
         $this->assertAuthenticated();
         $this->assertDatabaseHas('users', ['email' => 'ana@example.com']);
     }
@@ -37,7 +37,7 @@ class AuthenticationTest extends TestCase
         $this->post('/login', [
             'email' => $user->email,
             'password' => 'password',
-        ])->assertRedirect(route('account'));
+        ])->assertRedirect(route('companies.index'));
 
         $this->assertAuthenticatedAs($user);
 
@@ -50,15 +50,32 @@ class AuthenticationTest extends TestCase
         $this->get('/account')->assertRedirect(route('login'));
     }
 
-    public function test_an_authenticated_user_can_open_their_account(): void
+    public function test_account_redirects_to_the_companies_page(): void
     {
         $user = User::factory()->create();
 
         $this->actingAs($user)
             ->get('/account')
+            ->assertRedirect(route('companies.index'));
+    }
+
+    public function test_companies_and_invoices_have_separate_pages(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->get(route('companies.index'))
             ->assertOk()
-            ->assertSee($user->name)
-            ->assertSee($user->email);
+            ->assertSee('Company workspace')
+            ->assertSee('Add a company')
+            ->assertDontSee('All invoices');
+
+        $this->actingAs($user)
+            ->get(route('invoices.index'))
+            ->assertOk()
+            ->assertSee('Invoice workspace')
+            ->assertSee('All invoices')
+            ->assertDontSee('Add a company');
     }
 
     public function test_invalid_credentials_are_rejected(): void

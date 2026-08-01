@@ -23,7 +23,7 @@ class InvoiceWorkflowTest extends TestCase
         $this->actingAs($user)->post(route('companies.store'), [
             'name' => 'Acme SRL',
             'factureaza_client_id' => '1064116438',
-        ])->assertRedirect(route('account'));
+        ])->assertRedirect(route('companies.index'));
 
         $this->assertDatabaseHas('companies', [
             'user_id' => $user->id,
@@ -55,7 +55,7 @@ class InvoiceWorkflowTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('factureaza.sync'))
-            ->assertRedirect(route('account'))
+            ->assertRedirect(route('companies.index'))
             ->assertSessionHas('success', 'Synced 2 companies and 1 invoice series from Facturează.');
 
         $this->assertDatabaseCount('companies', 2);
@@ -105,12 +105,12 @@ class InvoiceWorkflowTest extends TestCase
         [$user, $company] = $this->company();
 
         $this->actingAs($user)->put(route('companies.template.update', $company), $this->templateData())
-            ->assertRedirect(route('account'));
+            ->assertRedirect(route('companies.index'));
 
         $this->actingAs($user)->put(route('companies.template.update', $company), [
             ...$this->templateData(),
             'description' => 'Updated services',
-        ])->assertRedirect(route('account'));
+        ])->assertRedirect(route('companies.index'));
 
         $this->assertDatabaseCount('invoice_templates', 1);
         $this->assertDatabaseHas('invoice_templates', [
@@ -156,7 +156,7 @@ class InvoiceWorkflowTest extends TestCase
             'action' => 'draft',
             'send_email_requested' => '1',
             'annex' => UploadedFile::fake()->create('annex.pdf', 120, 'application/pdf'),
-        ])->assertRedirect(route('account'));
+        ])->assertRedirect(route('invoices.index'));
 
         $invoice = $user->invoices()->firstOrFail();
 
@@ -181,7 +181,7 @@ class InvoiceWorkflowTest extends TestCase
         $this->actingAs($user)->post(route('companies.invoices.store', $company), [
             ...$this->invoiceData(),
             'action' => 'submit',
-        ])->assertRedirect(route('account'))
+        ])->assertRedirect(route('invoices.index'))
             ->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'Draft created in Facturează'));
 
         $this->assertDatabaseHas('invoices', [
@@ -254,7 +254,7 @@ class InvoiceWorkflowTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('invoices.emit', $invoice))
-            ->assertRedirect(route('account'))
+            ->assertRedirect(route('invoices.index'))
             ->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'submitted to SPV'));
 
         $invoice->refresh();
@@ -324,7 +324,7 @@ class InvoiceWorkflowTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('invoices.emit', $invoice))
-            ->assertRedirect(route('account'))
+            ->assertRedirect(route('invoices.index'))
             ->assertSessionHas('error', fn (string $message): bool => str_contains($message, 'SPV integration is not active'));
 
         $invoice->refresh();
@@ -335,7 +335,7 @@ class InvoiceWorkflowTest extends TestCase
         $this->assertSame(1, $submitCalls);
 
         $this->actingAs($user)
-            ->get(route('account'))
+            ->get(route('invoices.index'))
             ->assertOk()
             ->assertSee('Emitted · SPV retry needed')
             ->assertSee('Retry SPV submission');
@@ -363,7 +363,7 @@ class InvoiceWorkflowTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            ->get(route('account'))
+            ->get(route('invoices.index'))
             ->assertOk()
             ->assertSee('Facturează draft')
             ->assertSee('Emit + send to SPV');
@@ -388,7 +388,7 @@ class InvoiceWorkflowTest extends TestCase
             ...$this->invoiceData(),
             'factureaza_series_id' => 'HOS-2027',
             'action' => 'submit',
-        ])->assertRedirect(route('account'))
+        ])->assertRedirect(route('invoices.index'))
             ->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'automatically changed'));
 
         $this->assertDatabaseHas('invoices', [
@@ -433,7 +433,7 @@ class InvoiceWorkflowTest extends TestCase
         $this->actingAs($user)->post(route('companies.invoices.store', $company), [
             ...$this->invoiceData(),
             'action' => 'submit',
-        ])->assertRedirect(route('account'))->assertSessionHas('error', 'Invalid series');
+        ])->assertRedirect(route('invoices.index'))->assertSessionHas('error', 'Invalid series');
 
         $this->assertDatabaseHas('invoices', [
             'company_id' => $company->id,
@@ -478,7 +478,7 @@ class InvoiceWorkflowTest extends TestCase
         $this->actingAs($user)->post(route('companies.invoices.store', $company), [
             ...$this->invoiceData(),
             'action' => 'submit',
-        ])->assertRedirect(route('account'))
+        ])->assertRedirect(route('invoices.index'))
             ->assertSessionHas('error', 'Set FACTUREAZA_API_KEY in .env before submitting invoices.');
 
         $this->assertDatabaseHas('invoices', [

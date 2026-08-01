@@ -43,7 +43,7 @@ class InvoiceTemplateController extends Controller
         $validated['currency'] = strtoupper($validated['currency']);
         $company->invoiceTemplate()->updateOrCreate([], $validated);
 
-        return redirect()->route('account')->with('success', 'Invoice template saved for '.$company->name.'.');
+        return redirect()->route('companies.index')->with('success', 'Invoice template saved for '.$company->name.'.');
     }
 
     private function ensureOwnership(Request $request, Company $company): void

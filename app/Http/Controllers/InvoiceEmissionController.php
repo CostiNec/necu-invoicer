@@ -15,7 +15,7 @@ class InvoiceEmissionController extends Controller
         abort_unless($invoice->user_id === $request->user()->id, 404);
 
         if (! in_array($invoice->status, ['factureaza_draft', 'emitted'], true) || blank($invoice->factureaza_invoice_id)) {
-            return redirect()->route('account')->with('error', 'Only a Facturează draft or an emitted invoice awaiting SPV can use this action.');
+            return redirect()->route('invoices.index')->with('error', 'Only a Facturează draft or an emitted invoice awaiting SPV can use this action.');
         }
 
         $client = new FactureazaClient;
@@ -36,7 +36,7 @@ class InvoiceEmissionController extends Controller
             } catch (FactureazaException $exception) {
                 $invoice->update(['submission_error' => $exception->getMessage()]);
 
-                return redirect()->route('account')->with('error', $exception->getMessage());
+                return redirect()->route('invoices.index')->with('error', $exception->getMessage());
             }
         }
 
@@ -45,7 +45,7 @@ class InvoiceEmissionController extends Controller
         } catch (FactureazaException $exception) {
             $invoice->update(['submission_error' => $exception->getMessage()]);
 
-            return redirect()->route('account')->with(
+            return redirect()->route('invoices.index')->with(
                 'error',
                 'The invoice was emitted, but SPV submission failed: '.$exception->getMessage().' You can retry SPV submission.',
             );
@@ -60,7 +60,7 @@ class InvoiceEmissionController extends Controller
             'submission_error' => null,
         ]);
 
-        return redirect()->route('account')->with(
+        return redirect()->route('invoices.index')->with(
             'success',
             'Invoice emitted in Facturează and submitted to SPV. ANAF processing continues asynchronously.',
         );

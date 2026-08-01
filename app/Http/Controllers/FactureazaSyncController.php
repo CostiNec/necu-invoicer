@@ -55,7 +55,7 @@ class FactureazaSyncController extends Controller
             }
         });
 
-        return redirect()->route('account')->with(
+        return redirect()->route('companies.index')->with(
             'success',
             'Synced '.count($data['clients']).' companies and '.count($data['invoiceSeries']).' invoice series from Facturează.',
         );

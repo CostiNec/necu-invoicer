@@ -1,7 +1,7 @@
 <x-layouts.app title="Invoice template — {{ $company->name }}">
     @php($template = $company->invoiceTemplate)
     <section class="mx-auto max-w-4xl px-6 pb-24 pt-10 lg:px-8 lg:pt-16">
-        <a href="{{ route('account') }}" class="text-sm font-semibold text-slate-500 transition hover:text-slate-900">← Back to companies</a>
+        <a href="{{ route('companies.index') }}" class="text-sm font-semibold text-slate-500 transition hover:text-slate-900">← Back to companies</a>
         <div class="mt-7">
             <p class="text-sm font-semibold text-teal-700">Company template</p>
             <h1 class="mt-2 text-4xl font-semibold tracking-tight">{{ $company->name }}</h1>
@@ -92,7 +92,7 @@
             </div>
 
             <div class="flex justify-end gap-3">
-                <a href="{{ route('account') }}" class="rounded-full px-5 py-3 text-sm font-semibold text-slate-600">Cancel</a>
+                <a href="{{ route('companies.index') }}" class="rounded-full px-5 py-3 text-sm font-semibold text-slate-600">Cancel</a>
                 <button class="rounded-full bg-slate-950 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-950/10">Save template</button>
             </div>
         </form>
