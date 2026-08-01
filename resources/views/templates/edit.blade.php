@@ -23,8 +23,13 @@
                 <div class="mt-6 grid gap-5 sm:grid-cols-2">
                     <div>
                         <label for="factureaza_series_id" class="text-sm font-semibold text-slate-700">Facturează series ID</label>
-                        <input id="factureaza_series_id" name="factureaza_series_id" value="{{ old('factureaza_series_id', $template?->factureaza_series_id) }}" required class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-teal-500" placeholder="1061105506">
-                        <p class="mt-2 text-xs text-slate-400">Use the series ID, not its visible prefix.</p>
+                        <input id="factureaza_series_id" name="factureaza_series_id" list="factureaza-series-options" value="{{ old('factureaza_series_id', $template?->factureaza_series_id) }}" required class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-teal-500" placeholder="Choose a synced series">
+                        <datalist id="factureaza-series-options">
+                            @foreach ($invoiceSeries as $series)
+                                <option value="{{ $series->factureaza_series_id }}">{{ $series->label() }}</option>
+                            @endforeach
+                        </datalist>
+                        <p class="mt-2 text-xs text-slate-400">{{ $invoiceSeries->isEmpty() ? 'Sync from Facturează to download available series, or enter an ID manually.' : 'Choose the preferred series. New invoices use the same prefix for their document year when available.' }}</p>
                     </div>
                     <div>
                         <label for="currency" class="text-sm font-semibold text-slate-700">Currency</label>

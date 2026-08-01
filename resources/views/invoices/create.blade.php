@@ -36,11 +36,22 @@
                 <div class="mt-6 grid gap-5 sm:grid-cols-2">
                     <div>
                         <label for="document_date" class="text-sm font-semibold text-slate-700">Invoice date</label>
-                        <input id="document_date" name="document_date" type="date" value="{{ old('document_date', now()->format('Y-m-d')) }}" required class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-teal-500">
+                        <input id="document_date" name="document_date" type="date" value="{{ old('document_date', $documentDate) }}" required class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-teal-500">
                     </div>
                     <div>
-                        <label for="factureaza_series_id" class="text-sm font-semibold text-slate-700">Series ID</label>
-                        <input id="factureaza_series_id" name="factureaza_series_id" value="{{ old('factureaza_series_id', $template->factureaza_series_id) }}" required class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-teal-500">
+                        <label for="factureaza_series_id" class="text-sm font-semibold text-slate-700">Invoice series</label>
+                        @if ($invoiceSeries->isNotEmpty())
+                            <select id="factureaza_series_id" name="factureaza_series_id" required class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                                <option value="" disabled @selected(blank(old('factureaza_series_id', $defaultSeriesId)))>Choose a series for the invoice year</option>
+                                @foreach ($invoiceSeries as $series)
+                                    <option value="{{ $series->factureaza_series_id }}" data-year="{{ $series->year }}" data-prefix="{{ $series->prefix }}" @selected(old('factureaza_series_id', $defaultSeriesId) === $series->factureaza_series_id)>{{ $series->label() }}</option>
+                                @endforeach
+                            </select>
+                            <p id="series-year-help" class="mt-2 text-xs text-slate-400">Only series matching the invoice year are available.</p>
+                        @else
+                            <input id="factureaza_series_id" name="factureaza_series_id" value="{{ old('factureaza_series_id', $template->factureaza_series_id) }}" required class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            <p class="mt-2 text-xs text-amber-600">Sync from Facturează to validate the series year automatically.</p>
+                        @endif
                     </div>
                     <div>
                         <label for="currency" class="text-sm font-semibold text-slate-700">Currency</label>
@@ -111,8 +122,41 @@
 
             <div class="flex flex-col-reverse justify-end gap-3 sm:flex-row">
                 <button name="action" value="draft" class="rounded-full border border-slate-200 bg-white px-6 py-3 text-sm font-semibold text-slate-700">Save local draft</button>
-                <button name="action" value="submit" class="rounded-full bg-slate-950 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-950/10">Create in Facturează</button>
+                <button name="action" value="submit" class="rounded-full bg-slate-950 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-950/10">Create draft in Facturează</button>
             </div>
         </form>
     </section>
+
+    @if ($invoiceSeries->isNotEmpty())
+        <script>
+            document.addEventListener('DOMContentLoaded', () => {
+                const dateInput = document.getElementById('document_date');
+                const seriesSelect = document.getElementById('factureaza_series_id');
+                const help = document.getElementById('series-year-help');
+
+                const alignSeriesWithDate = () => {
+                    const year = dateInput.value.slice(0, 4);
+                    const current = seriesSelect.options[seriesSelect.selectedIndex];
+                    const currentPrefix = current?.dataset.prefix;
+                    const options = Array.from(seriesSelect.options).filter(option => option.value);
+
+                    options.forEach(option => {
+                        option.disabled = Boolean(year && option.dataset.year && option.dataset.year !== year);
+                    });
+
+                    if (current?.value && current.dataset.year && current.dataset.year !== year) {
+                        const replacement = options.find(option => option.dataset.year === year && option.dataset.prefix === currentPrefix);
+                        seriesSelect.value = replacement?.value ?? '';
+                    }
+
+                    help.textContent = year
+                        ? `Showing invoice series for ${year}. Changing the date keeps the same series prefix when available.`
+                        : 'Choose an invoice date to filter available series.';
+                };
+
+                dateInput.addEventListener('change', alignSeriesWithDate);
+                alignSeriesWithDate();
+            });
+        </script>
+    @endif
 </x-layouts.app>

@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['user_id', 'name', 'factureaza_client_id'])]
+#[Fillable(['user_id', 'name', 'factureaza_client_id', 'email', 'uid', 'synced_at'])]
 class Company extends Model
 {
     use HasFactory;
@@ -27,5 +27,12 @@ class Company extends Model
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class);
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'synced_at' => 'datetime',
+        ];
     }
 }

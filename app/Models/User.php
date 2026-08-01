@@ -28,6 +28,11 @@ class User extends Authenticatable
         return $this->hasMany(Invoice::class);
     }
 
+    public function invoiceSeries(): HasMany
+    {
+        return $this->hasMany(InvoiceSeries::class);
+    }
+
     /**
      * Get the attributes that should be cast.
      *

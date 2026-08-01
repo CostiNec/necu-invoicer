@@ -7,10 +7,16 @@
                 <p class="mt-3 max-w-2xl text-slate-500">Choose a company, start from its template, and add only this invoice's amount.</p>
                 <p class="mt-1 text-xs text-slate-400">{{ auth()->user()->email }}</p>
             </div>
-            <span class="inline-flex w-fit items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold {{ config('services.factureaza.api_key') ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-800' }}">
-                <span class="size-2 rounded-full {{ config('services.factureaza.api_key') ? 'bg-emerald-500' : 'bg-amber-500' }}"></span>
-                {{ config('services.factureaza.api_key') ? 'Facturează configured' : 'Set FACTUREAZA_API_KEY' }}
-            </span>
+            <div class="flex flex-wrap items-center gap-3">
+                <span class="inline-flex w-fit items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold {{ config('services.factureaza.api_key') ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-800' }}">
+                    <span class="size-2 rounded-full {{ config('services.factureaza.api_key') ? 'bg-emerald-500' : 'bg-amber-500' }}"></span>
+                    {{ config('services.factureaza.api_key') ? 'Facturează configured' : 'Set FACTUREAZA_API_KEY' }}
+                </span>
+                <form method="POST" action="{{ route('factureaza.sync') }}">
+                    @csrf
+                    <button class="rounded-full bg-slate-950 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-slate-950/10 transition hover:bg-slate-800">↻ Sync from Facturează</button>
+                </form>
+            </div>
         </div>
 
         @if ($errors->any())
@@ -29,7 +35,10 @@
                 <div class="mb-5 flex items-center justify-between">
                     <div>
                         <h2 class="text-xl font-semibold tracking-tight">Companies</h2>
-                        <p class="mt-1 text-sm text-slate-500">Only the local name and Facturează client ID are stored.</p>
+                        <p class="mt-1 text-sm text-slate-500">Clients from Facturează, plus any companies you add manually.</p>
+                        @if ($lastSyncedAt)
+                            <p class="mt-1 text-xs text-slate-400">Last sync {{ \Illuminate\Support\Carbon::parse($lastSyncedAt)->diffForHumans() }} · {{ $invoiceSeriesCount }} {{ Str::plural('series', $invoiceSeriesCount) }}</p>
+                        @endif
                     </div>
                     <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{{ $companies->count() }}</span>
                 </div>
@@ -43,6 +52,9 @@
                                     <div class="min-w-0">
                                         <h3 class="truncate font-semibold text-slate-950">{{ $company->name }}</h3>
                                         <p class="mt-1 text-xs text-slate-500">Facturează client ID · {{ $company->factureaza_client_id }}</p>
+                                        @if ($company->email || $company->uid)
+                                            <p class="mt-1 truncate text-xs text-slate-400">{{ collect([$company->uid, $company->email])->filter()->implode(' · ') }}</p>
+                                        @endif
                                     </div>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2">
@@ -62,6 +74,9 @@
                             <div class="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500">
                                 <span class="rounded-full px-2.5 py-1 font-semibold {{ $company->invoiceTemplate ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700' }}">{{ $company->invoiceTemplate ? 'Template ready' : 'Template needed' }}</span>
                                 <span>{{ $company->invoices_count }} local {{ Str::plural('invoice', $company->invoices_count) }}</span>
+                                @if ($company->synced_at)
+                                    <span>Synced from Facturează</span>
+                                @endif
                                 @if ($company->invoiceTemplate)
                                     <span>{{ $company->invoiceTemplate->currency }} · {{ $company->invoiceTemplate->description }}</span>
                                 @endif
@@ -97,17 +112,44 @@
         <div class="mt-14">
             <div class="mb-5">
                 <h2 class="text-xl font-semibold tracking-tight">Recent invoices</h2>
-                <p class="mt-1 text-sm text-slate-500">Local drafts and Facturează submissions.</p>
+                <p class="mt-1 text-sm text-slate-500">Create drafts first, then explicitly emit and request SPV submission.</p>
             </div>
             <div class="overflow-hidden rounded-[1.75rem] border border-slate-100 bg-white shadow-lg shadow-slate-900/[0.04]">
                 @forelse ($invoices as $invoice)
-                    <div class="grid gap-3 border-b border-slate-100 px-6 py-5 last:border-b-0 sm:grid-cols-[1fr_auto_auto] sm:items-center">
+                    <div class="grid gap-3 border-b border-slate-100 px-6 py-5 last:border-b-0 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
                         <div>
                             <p class="font-semibold text-slate-900">{{ $invoice->company->name }}</p>
                             <p class="mt-1 text-xs text-slate-500">{{ $invoice->description }} · {{ $invoice->document_date->format('d M Y') }}</p>
                         </div>
                         <p class="text-sm font-semibold text-slate-900">{{ number_format((float) $invoice->amount, 2) }} {{ $invoice->currency }}</p>
-                        <span class="w-fit rounded-full px-2.5 py-1 text-xs font-semibold {{ $invoice->status === 'submitted' ? 'bg-emerald-50 text-emerald-700' : ($invoice->status === 'failed' ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600') }}">{{ ucfirst($invoice->status) }}</span>
+                        @php
+                            $statusLabel = match ($invoice->status) {
+                                'factureaza_draft' => 'Facturează draft',
+                                'emitted' => 'Emitted · SPV retry needed',
+                                'spv_submitted' => 'Submitted to SPV',
+                                'submitted' => 'Submitted (legacy)',
+                                default => ucfirst($invoice->status),
+                            };
+                            $statusClass = match ($invoice->status) {
+                                'spv_submitted', 'submitted' => 'bg-emerald-50 text-emerald-700',
+                                'emitted' => 'bg-amber-50 text-amber-700',
+                                'failed' => 'bg-rose-50 text-rose-700',
+                                'factureaza_draft' => 'bg-amber-50 text-amber-700',
+                                default => 'bg-slate-100 text-slate-600',
+                            };
+                        @endphp
+                        <span class="w-fit rounded-full px-2.5 py-1 text-xs font-semibold {{ $statusClass }}">{{ $statusLabel }}</span>
+                        @if (in_array($invoice->status, ['factureaza_draft', 'emitted'], true))
+                            <form method="POST" action="{{ route('invoices.emit', $invoice) }}" @if ($invoice->status === 'factureaza_draft') onsubmit="return confirm('Emit this invoice and submit it to SPV? Issuing the invoice cannot be undone here.')" @endif>
+                                @csrf
+                                <button class="rounded-full bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-700">{{ $invoice->status === 'factureaza_draft' ? 'Emit + send to SPV' : 'Retry SPV submission' }}</button>
+                            </form>
+                        @else
+                            <span></span>
+                        @endif
+                        @if ($invoice->submission_error)
+                            <p class="text-xs text-rose-600 sm:col-span-4">{{ $invoice->submission_error }}</p>
+                        @endif
                     </div>
                 @empty
                     <p class="px-6 py-10 text-center text-sm text-slate-500">No invoices created yet.</p>

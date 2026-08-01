@@ -30,6 +30,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'send_email_requested',
     'submission_error',
     'submitted_at',
+    'emitted_at',
+    'spv_transaction',
+    'spv_status',
+    'spv_submission_index',
+    'spv_submitted_at',
 ])]
 class Invoice extends Model
 {
@@ -57,6 +62,8 @@ class Invoice extends Model
             'vat_rate' => 'decimal:2',
             'send_email_requested' => 'boolean',
             'submitted_at' => 'datetime',
+            'emitted_at' => 'datetime',
+            'spv_submitted_at' => 'datetime',
         ];
     }
 }

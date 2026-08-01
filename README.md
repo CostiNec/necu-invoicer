@@ -6,10 +6,11 @@ A small Laravel application for preparing repeat invoices and creating them thro
 
 1. Register or sign in.
 2. Configure the Facturează API key and GraphQL endpoint in `.env`.
-3. Add a company using its display name and Facturează client ID.
-4. Create that company's invoice template. The stored fields match the Facturează `createInvoice` mutation: currency, series ID, VAT mode, description, unit, quantity, VAT rate, product code, due days, and header/footer notes.
+3. Use **Sync from Facturează** to download clients and invoice series. Clients are upserted by their Facturează ID, so existing templates and invoice history remain attached. Companies can still be added manually.
+4. Create that company's invoice template. The stored fields match the Facturează `createInvoice` mutation: currency, downloaded series ID, VAT mode, description, unit, quantity, VAT rate, product code, due days, and header/footer notes.
 5. Start a new invoice. Template values are prefilled, while the amount is intentionally blank. Every field remains editable.
-6. Save the invoice as a local draft or submit it to Facturează.
+6. Save the invoice locally, or create it in Facturează explicitly as a draft.
+7. Review the Facturează draft, then use **Emit + send to SPV**. This changes the Facturează document state to `open` and requests immediate e-Factura submission to SPV.
 
 Facturează credentials are application configuration and are never stored in the database. Companies and all invoice records are isolated by application user.
 
@@ -18,9 +19,17 @@ Facturează credentials are application configuration and are never stored in th
 ```dotenv
 FACTUREAZA_API_KEY=your-api-key
 FACTUREAZA_API_URL=https://sandbox.factureaza.ro/graphql
+FACTUREAZA_EFACTURA_INVOICE_TYPE_CODE=380
+FACTUREAZA_EFACTURA_PAYMENT_METHOD=30
+FACTUREAZA_EFACTURA_VAT_TYPE=S
+FACTUREAZA_EFACTURA_UNIT_CODE=H87
 ```
 
 For real invoices, change `FACTUREAZA_API_URL` to `https://factureaza.ro/graphql` and use the production account's API key.
+
+The e-Factura values are Peppol/UBL codes. The defaults mean commercial invoice (`380`), credit transfer (`30`), standard VAT (`S`), and unit/piece (`H87`). Change the unit code when the invoice template uses another unit type.
+
+The Facturează production account must also have its e-Factura/SPV integration activated. SPV processing is asynchronous: the emit action confirms that Facturează accepted the immediate submission request, not that ANAF has already completed validation.
 
 ## Annexes and email
 

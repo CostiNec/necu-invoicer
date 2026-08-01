@@ -7,7 +7,9 @@ use App\Services\Factureaza\FactureazaClient;
 use App\Services\Factureaza\FactureazaException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class InvoiceController extends Controller
@@ -23,7 +25,19 @@ class InvoiceController extends Controller
                 ->with('error', 'Create a template before preparing an invoice.');
         }
 
-        return view('invoices.create', compact('company'));
+        $invoiceSeries = $request->user()->invoiceSeries()
+            ->orderByDesc('year')
+            ->orderBy('prefix')
+            ->get();
+
+        $documentDate = now()->format('Y-m-d');
+        $defaultSeriesId = $this->resolveSeriesForDate(
+            $request,
+            $company->invoiceTemplate->factureaza_series_id,
+            $documentDate,
+        );
+
+        return view('invoices.create', compact('company', 'invoiceSeries', 'documentDate', 'defaultSeriesId'));
     }
 
     public function store(Request $request, Company $company): RedirectResponse
@@ -51,6 +65,29 @@ class InvoiceController extends Controller
             'send_email_requested' => ['nullable', 'boolean'],
         ]);
 
+        $requestedSeriesId = $validated['factureaza_series_id'];
+        $resolvedSeriesId = $this->resolveSeriesForDate(
+            $request,
+            $requestedSeriesId,
+            $validated['document_date'],
+        );
+
+        if ($resolvedSeriesId === null) {
+            $selectedSeries = $request->user()->invoiceSeries()
+                ->where('factureaza_series_id', $requestedSeriesId)
+                ->first();
+            $documentYear = Carbon::parse($validated['document_date'])->format('Y');
+
+            throw ValidationException::withMessages([
+                'factureaza_series_id' => 'The selected series'.($selectedSeries?->year ? ' is for '.$selectedSeries->year : '').'. Sync Facturează and choose a series for '.$documentYear.'.',
+            ]);
+        }
+
+        $validated['factureaza_series_id'] = $resolvedSeriesId;
+        $seriesAdjustment = $requestedSeriesId === $resolvedSeriesId
+            ? ''
+            : ' The series was automatically changed to match the invoice year.';
+
         $action = $validated['action'];
         unset($validated['action'], $validated['annex']);
         $validated['currency'] = strtoupper($validated['currency']);
@@ -68,7 +105,7 @@ class InvoiceController extends Controller
         $invoice->save();
 
         if ($action === 'draft') {
-            return redirect()->route('account')->with('success', 'Invoice saved as a local draft.');
+            return redirect()->route('account')->with('success', 'Invoice saved as a local draft.'.$seriesAdjustment);
         }
 
         try {
@@ -76,7 +113,7 @@ class InvoiceController extends Controller
 
             $invoice->update([
                 'factureaza_invoice_id' => $result['id'],
-                'status' => 'submitted',
+                'status' => 'factureaza_draft',
                 'submitted_at' => now(),
                 'submission_error' => null,
             ]);
@@ -89,7 +126,8 @@ class InvoiceController extends Controller
             return redirect()->route('account')->with('error', $exception->getMessage());
         }
 
-        $message = 'Invoice created in Facturează (ID '.$invoice->factureaza_invoice_id.').';
+        $message = 'Draft created in Facturează (ID '.$invoice->factureaza_invoice_id.'). Review it, then use Emit + send to SPV.';
+        $message .= $seriesAdjustment;
 
         if ($invoice->annex_path || $invoice->send_email_requested) {
             $message .= ' Annex/email preferences were saved locally and are not transmitted yet.';
@@ -101,5 +139,28 @@ class InvoiceController extends Controller
     private function ensureOwnership(Request $request, Company $company): void
     {
         abort_unless($company->user_id === $request->user()->id, 404);
+    }
+
+    private function resolveSeriesForDate(Request $request, string $seriesId, string $documentDate): ?string
+    {
+        $selectedSeries = $request->user()->invoiceSeries()
+            ->where('factureaza_series_id', $seriesId)
+            ->first();
+
+        if (! $selectedSeries || blank($selectedSeries->year)) {
+            return $seriesId;
+        }
+
+        $documentYear = Carbon::parse($documentDate)->format('Y');
+
+        if ($selectedSeries->year === $documentYear) {
+            return $seriesId;
+        }
+
+        return $request->user()->invoiceSeries()
+            ->where('prefix', $selectedSeries->prefix)
+            ->where('year', $documentYear)
+            ->first()
+            ?->factureaza_series_id;
     }
 }

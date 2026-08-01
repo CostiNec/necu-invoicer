@@ -14,8 +14,12 @@ class InvoiceTemplateController extends Controller
     {
         $this->ensureOwnership($request, $company);
         $company->load('invoiceTemplate');
+        $invoiceSeries = $request->user()->invoiceSeries()
+            ->orderByDesc('year')
+            ->orderBy('prefix')
+            ->get();
 
-        return view('templates.edit', compact('company'));
+        return view('templates.edit', compact('company', 'invoiceSeries'));
     }
 
     public function update(Request $request, Company $company): RedirectResponse

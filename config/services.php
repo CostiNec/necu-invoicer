@@ -38,6 +38,12 @@ return [
     'factureaza' => [
         'api_key' => env('FACTUREAZA_API_KEY'),
         'api_url' => env('FACTUREAZA_API_URL', 'https://sandbox.factureaza.ro/graphql'),
+        'efactura' => [
+            'invoice_type_code' => env('FACTUREAZA_EFACTURA_INVOICE_TYPE_CODE', '380'),
+            'payment_method' => env('FACTUREAZA_EFACTURA_PAYMENT_METHOD', '30'),
+            'vat_type' => env('FACTUREAZA_EFACTURA_VAT_TYPE', 'S'),
+            'unit_code' => env('FACTUREAZA_EFACTURA_UNIT_CODE', 'H87'),
+        ],
     ],
 
 ];

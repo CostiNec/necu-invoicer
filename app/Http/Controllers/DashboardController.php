@@ -23,6 +23,9 @@ class DashboardController extends Controller
             ->limit(8)
             ->get();
 
-        return view('account', compact('companies', 'invoices'));
+        $invoiceSeriesCount = $request->user()->invoiceSeries()->count();
+        $lastSyncedAt = $request->user()->companies()->whereNotNull('synced_at')->max('synced_at');
+
+        return view('account', compact('companies', 'invoices', 'invoiceSeriesCount', 'lastSyncedAt'));
     }
 }
