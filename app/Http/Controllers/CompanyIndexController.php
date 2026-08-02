@@ -11,7 +11,7 @@ class CompanyIndexController extends Controller
     {
         $companies = $request->user()
             ->companies()
-            ->with('invoiceTemplate')
+            ->with(['invoiceTemplate', 'annexTemplate'])
             ->withCount('invoices')
             ->latest()
             ->get();

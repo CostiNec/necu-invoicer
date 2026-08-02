@@ -113,9 +113,37 @@ class FactureazaClient
         return $data['createInvoice'];
     }
 
-    /** @return array{id: string, documentState: string|null} */
+    /** @return array{id: string, documentState: string|null, vatType: int|null, vat: float|null, totalNoVat: float|null, total: float|null} */
     public function emitInvoice(Invoice $invoice): array
     {
+        $preparedData = $this->request(<<<'GRAPHQL'
+            mutation PrepareInvoiceVat(
+                $id: String!
+                $vatType: String
+            ) {
+                updateInvoice(
+                    id: $id
+                    vatType: $vatType
+                ) {
+                    id
+                    documentState
+                    vatType
+                    vat
+                    totalNoVat
+                    total
+                }
+            }
+            GRAPHQL, [
+            'id' => $invoice->factureaza_invoice_id,
+            'vatType' => $invoice->vat_type,
+        ]);
+
+        if (! isset($preparedData['updateInvoice']['id'])) {
+            throw new FactureazaException('Facturează did not confirm the invoice VAT calculation.');
+        }
+
+        $this->assertExpectedVat($invoice, $preparedData['updateInvoice']);
+
         $data = $this->request(<<<'GRAPHQL'
             mutation EmitInvoice(
                 $id: String!
@@ -127,6 +155,10 @@ class FactureazaClient
                 ) {
                     id
                     documentState
+                    vatType
+                    vat
+                    totalNoVat
+                    total
                 }
             }
             GRAPHQL, [
@@ -138,7 +170,24 @@ class FactureazaClient
             throw new FactureazaException('Facturează did not confirm that the invoice was emitted.');
         }
 
+        $this->assertExpectedVat($invoice, $data['updateInvoice']);
+
         return $data['updateInvoice'];
+    }
+
+    /** @param  array<string, mixed>  $result */
+    private function assertExpectedVat(Invoice $invoice, array $result): void
+    {
+        if ($invoice->vat_type === '1' && (float) $invoice->vat_rate > 0 && $invoice->annexSubtotal() > 0) {
+            $expectedVat = round($invoice->annexSubtotal() * (float) $invoice->vat_rate / 100, 2);
+            $calculatedVat = isset($result['vat']) ? round((float) $result['vat'], 2) : null;
+
+            if ($calculatedVat === null || abs($calculatedVat - $expectedVat) > 0.01) {
+                throw new FactureazaException(
+                    'Facturează calculated '.($calculatedVat === null ? 'an unknown' : number_format($calculatedVat, 2, '.', '')).' RON VAT, but '.number_format($expectedVat, 2, '.', '').' RON was expected. SPV submission was stopped.',
+                );
+            }
+        }
     }
 
     /** @return array{efacturaTransaction: string, status: string|null, submissionIndex: string|null} */

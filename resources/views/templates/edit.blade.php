@@ -38,8 +38,8 @@
                     <div>
                         <label for="vat_type" class="text-sm font-semibold text-slate-700">VAT mode</label>
                         <select id="vat_type" name="vat_type" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
-                            @foreach ([1 => 'Without VAT', 2 => 'Standard VAT', 3 => 'VAT included', 4 => 'Exempt with deduction', 5 => 'Exempt without deduction', 6 => 'Reverse charge', 7 => 'Outside taxable base', 8 => 'Margin · travel', 9 => 'Margin · second-hand', 10 => 'Margin · art', 11 => 'Margin · collectibles'] as $value => $label)
-                                <option value="{{ $value }}" @selected(old('vat_type', $template?->vat_type ?? '2') == $value)>{{ $label }}</option>
+                            @foreach ([1 => 'Standard VAT', 2 => 'Without VAT', 3 => 'VAT included', 4 => 'Exempt with deduction', 5 => 'Exempt without deduction', 6 => 'Reverse charge', 7 => 'Outside taxable base', 8 => 'Margin · travel', 9 => 'Margin · second-hand', 10 => 'Margin · art', 11 => 'Margin · collectibles'] as $value => $label)
+                                <option value="{{ $value }}" @selected(old('vat_type', $template?->vat_type ?? '1') == $value)>{{ $label }}</option>
                             @endforeach
                         </select>
                     </div>

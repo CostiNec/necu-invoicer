@@ -24,6 +24,11 @@ class Company extends Model
         return $this->hasOne(InvoiceTemplate::class);
     }
 
+    public function annexTemplate(): HasOne
+    {
+        return $this->hasOne(AnnexTemplate::class);
+    }
+
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class);

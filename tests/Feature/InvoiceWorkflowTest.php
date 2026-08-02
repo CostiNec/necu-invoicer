@@ -2,14 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\AnnexTemplate;
 use App\Models\Company;
+use App\Models\Invoice;
 use App\Models\InvoiceSeries;
 use App\Models\InvoiceTemplate;
 use App\Models\User;
+use App\Services\Signatures\PdfSignatureVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
 
 class InvoiceWorkflowTest extends TestCase
@@ -178,12 +184,15 @@ class InvoiceWorkflowTest extends TestCase
         ]);
 
         [$user, $company] = $this->company(withTemplate: true);
-        $this->actingAs($user)->post(route('companies.invoices.store', $company), [
+        $response = $this->actingAs($user)->post(route('companies.invoices.store', $company), [
             ...$this->invoiceData(),
             'action' => 'submit',
-        ])->assertRedirect(route('invoices.index'))
-            ->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'Draft created in Facturează'));
+        ]);
 
+        $response->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'Draft created in Facturează'));
+
+        $invoice = $user->invoices()->firstOrFail();
+        $response->assertRedirect(route('invoices.annex.review', $invoice));
         $this->assertDatabaseHas('invoices', [
             'company_id' => $company->id,
             'factureaza_invoice_id' => 'INV-987',
@@ -197,8 +206,10 @@ class InvoiceWorkflowTest extends TestCase
                 && $variables['clientId'] === '1064116438'
                 && $variables['documentSeriesId'] === '1061105506'
                 && $variables['documentState'] === 'draft'
+                && $variables['vatType'] === '1'
                 && $variables['documentPositions'][0]['description'] === 'Monthly consulting'
-                && $variables['documentPositions'][0]['price'] === '1250.00';
+                && $variables['documentPositions'][0]['price'] === '1250.00'
+                && $variables['documentPositions'][0]['vat'] === '21.00';
         });
     }
 
@@ -220,6 +231,10 @@ class InvoiceWorkflowTest extends TestCase
                         'updateInvoice' => [
                             'id' => 'INV-DRAFT',
                             'documentState' => 'open',
+                            'vatType' => 1,
+                            'vat' => 262.50,
+                            'totalNoVat' => 1250.00,
+                            'total' => 1512.50,
                         ],
                     ],
                 ]);
@@ -268,10 +283,19 @@ class InvoiceWorkflowTest extends TestCase
         Http::assertSent(function ($request): bool {
             $variables = $request->data()['variables'];
 
-            return str_contains($request->data()['query'], 'updateInvoice')
+            return str_contains($request->data()['query'], 'PrepareInvoiceVat')
+                && $variables['id'] === 'INV-DRAFT'
+                && $variables['vatType'] === '1'
+                && ! array_key_exists('efacturaSubmitProperties', $variables);
+        });
+
+        Http::assertSent(function ($request): bool {
+            $variables = $request->data()['variables'];
+
+            return str_contains($request->data()['query'], 'mutation EmitInvoice')
                 && $variables['id'] === 'INV-DRAFT'
                 && $variables['documentState'] === 'open'
-                && ! array_key_exists('efacturaSubmitProperties', $variables);
+                && ! array_key_exists('vatType', $variables);
         });
 
         Http::assertSent(function ($request): bool {
@@ -289,6 +313,46 @@ class InvoiceWorkflowTest extends TestCase
         });
     }
 
+    public function test_an_incorrect_factureaza_vat_total_stops_the_spv_submission(): void
+    {
+        config()->set('services.factureaza.api_key', 'secret-key');
+        config()->set('services.factureaza.api_url', 'https://sandbox.factureaza.ro/graphql');
+
+        Http::fake(function ($request) {
+            if (str_contains($request->data()['query'], 'updateInvoice')) {
+                return Http::response([
+                    'data' => ['updateInvoice' => [
+                        'id' => 'INV-DRAFT',
+                        'documentState' => 'open',
+                        'vatType' => 1,
+                        'vat' => 0,
+                        'totalNoVat' => 1250.00,
+                        'total' => 1250.00,
+                    ]],
+                ]);
+            }
+
+            return Http::response(['data' => ['createInvoice' => ['id' => 'INV-DRAFT']]]);
+        });
+
+        [$user, $company] = $this->company(withTemplate: true);
+        $this->actingAs($user)->post(route('companies.invoices.store', $company), [
+            ...$this->invoiceData(),
+            'action' => 'submit',
+        ]);
+        $invoice = $user->invoices()->firstOrFail();
+
+        $this->actingAs($user)
+            ->post(route('invoices.emit', $invoice))
+            ->assertRedirect(route('invoices.index'))
+            ->assertSessionHas('error', fn (string $message): bool => str_contains($message, '262.50 RON was expected')
+                && str_contains($message, 'SPV submission was stopped'));
+
+        $invoice->refresh();
+        $this->assertSame('factureaza_draft', $invoice->status);
+        $this->assertSame(0, Http::recorded(fn ($request): bool => str_contains($request->data()['query'], 'submitInvoiceEfacturaUbl'))->count());
+    }
+
     public function test_a_failed_spv_request_keeps_the_emitted_invoice_retryable_without_reissuing_it(): void
     {
         config()->set('services.factureaza.api_key', 'secret-key');
@@ -302,7 +366,14 @@ class InvoiceWorkflowTest extends TestCase
                 $updateCalls++;
 
                 return Http::response([
-                    'data' => ['updateInvoice' => ['id' => 'INV-DRAFT', 'documentState' => 'open']],
+                    'data' => ['updateInvoice' => [
+                        'id' => 'INV-DRAFT',
+                        'documentState' => 'open',
+                        'vatType' => 1,
+                        'vat' => 262.50,
+                        'totalNoVat' => 1250.00,
+                        'total' => 1512.50,
+                    ]],
                 ]);
             }
 
@@ -331,7 +402,7 @@ class InvoiceWorkflowTest extends TestCase
         $this->assertSame('emitted', $invoice->status);
         $this->assertSame('SPV integration is not active', $invoice->submission_error);
         $this->assertNotNull($invoice->emitted_at);
-        $this->assertSame(1, $updateCalls);
+        $this->assertSame(2, $updateCalls);
         $this->assertSame(1, $submitCalls);
 
         $this->actingAs($user)
@@ -341,7 +412,7 @@ class InvoiceWorkflowTest extends TestCase
             ->assertSee('Retry SPV submission');
 
         $this->actingAs($user)->post(route('invoices.emit', $invoice));
-        $this->assertSame(1, $updateCalls);
+        $this->assertSame(2, $updateCalls);
         $this->assertSame(2, $submitCalls);
     }
 
@@ -366,7 +437,7 @@ class InvoiceWorkflowTest extends TestCase
             ->get(route('invoices.index'))
             ->assertOk()
             ->assertSee('Facturează draft')
-            ->assertSee('Emit + send to SPV');
+            ->assertSeeText('Review invoice & annex');
     }
 
     public function test_submitting_automatically_uses_the_same_prefix_series_for_the_invoice_year(): void
@@ -384,12 +455,15 @@ class InvoiceWorkflowTest extends TestCase
         $this->createSeries($user, 'HOS-2027', 'HOS', '2027');
         $this->createSeries($user, 'HOS-2026', 'HOS', '2026');
 
-        $this->actingAs($user)->post(route('companies.invoices.store', $company), [
+        $response = $this->actingAs($user)->post(route('companies.invoices.store', $company), [
             ...$this->invoiceData(),
             'factureaza_series_id' => 'HOS-2027',
             'action' => 'submit',
-        ])->assertRedirect(route('invoices.index'))
-            ->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'automatically changed'));
+        ]);
+
+        $response->assertSessionHas('success', fn (string $message): bool => str_contains($message, 'automatically changed'));
+        $invoice = $user->invoices()->firstOrFail();
+        $response->assertRedirect(route('invoices.annex.review', $invoice));
 
         $this->assertDatabaseHas('invoices', [
             'company_id' => $company->id,
@@ -442,6 +516,343 @@ class InvoiceWorkflowTest extends TestCase
         ]);
     }
 
+    public function test_a_company_can_have_one_editable_annex_template(): void
+    {
+        [$user, $company] = $this->company();
+
+        $data = $this->annexTemplateData();
+        $this->actingAs($user)
+            ->put(route('companies.annex-template.update', $company), $data)
+            ->assertRedirect(route('companies.index'));
+
+        $this->actingAs($user)
+            ->put(route('companies.annex-template.update', $company), [
+                ...$data,
+                'payment_terms_days' => 10,
+            ])
+            ->assertRedirect(route('companies.index'));
+
+        $this->assertDatabaseCount('annex_templates', 1);
+        $template = $company->annexTemplate()->firstOrFail();
+        $this->assertSame('PYN', $template->number_prefix);
+        $this->assertSame(10, $template->payment_terms_days);
+
+        $this->actingAs($user)
+            ->get(route('companies.annex-template.edit', $company))
+            ->assertOk()
+            ->assertDontSee('Default task list')
+            ->assertDontSee('default_tasks');
+
+    }
+
+    public function test_annex_tasks_can_be_imported_from_json_and_csv(): void
+    {
+        [$user, $company] = $this->company(withTemplate: true);
+        $company->annexTemplate()->create($this->annexTemplateData());
+
+        $this->actingAs($user)
+            ->get(route('companies.invoices.create', $company))
+            ->assertOk()
+            ->assertSee('Import file')
+            ->assertSee('Paste JSON')
+            ->assertSee('.json,.csv,.xls,.xlsx', false);
+
+        $this->actingAs($user)
+            ->postJson(route('companies.annex-tasks.import', $company), [
+                'tasks_json' => json_encode(['Pasted task one', ['task' => 'Pasted task two']], JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk()
+            ->assertJson([
+                'tasks' => ['Pasted task one', 'Pasted task two'],
+                'count' => 2,
+            ]);
+
+        $this->actingAs($user)
+            ->postJson(route('companies.annex-tasks.import', $company), [
+                'tasks_file' => UploadedFile::fake()->createWithContent(
+                    'tasks.json',
+                    json_encode(['tasks' => ['Implemented billing', ['description' => 'Tested SPV']]], JSON_THROW_ON_ERROR),
+                ),
+            ])
+            ->assertOk()
+            ->assertJson([
+                'tasks' => ['Implemented billing', 'Tested SPV'],
+                'count' => 2,
+            ]);
+
+        $this->actingAs($user)
+            ->postJson(route('companies.annex-tasks.import', $company), [
+                'tasks_file' => UploadedFile::fake()->createWithContent(
+                    'tasks.csv',
+                    "Task;Owner\nDesigned annex;Ana\nVerified signature;Mihai\n",
+                ),
+            ])
+            ->assertOk()
+            ->assertJson([
+                'tasks' => ['Designed annex', 'Verified signature'],
+                'count' => 2,
+            ]);
+    }
+
+    public function test_annex_tasks_can_be_imported_from_an_excel_task_column(): void
+    {
+        [$user, $company] = $this->company(withTemplate: true);
+        $company->annexTemplate()->create($this->annexTemplateData());
+
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([
+            ['Number', 'Description'],
+            [1, 'Built invoice workflow'],
+            [2, 'Reviewed annex PDF'],
+        ]);
+        $path = sys_get_temp_dir().'/annex-task-import-'.bin2hex(random_bytes(8)).'.xlsx';
+        (new Xlsx($spreadsheet))->save($path);
+        $spreadsheet->disconnectWorksheets();
+
+        try {
+            $this->actingAs($user)
+                ->postJson(route('companies.annex-tasks.import', $company), [
+                    'tasks_file' => new UploadedFile(
+                        $path,
+                        'tasks.xlsx',
+                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        null,
+                        true,
+                    ),
+                ])
+                ->assertOk()
+                ->assertJson([
+                    'tasks' => ['Built invoice workflow', 'Reviewed annex PDF'],
+                    'count' => 2,
+                ]);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_annex_task_import_rejects_files_without_tasks(): void
+    {
+        [$user, $company] = $this->company(withTemplate: true);
+        $company->annexTemplate()->create($this->annexTemplateData());
+
+        $this->actingAs($user)
+            ->postJson(route('companies.annex-tasks.import', $company), [
+                'tasks_file' => UploadedFile::fake()->createWithContent('tasks.json', '{"tasks":[]}'),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('tasks_file');
+    }
+
+    public function test_an_annex_is_snapshotted_previewed_and_confirmed_before_issuing(): void
+    {
+        config()->set('services.factureaza.api_key', 'secret-key');
+        config()->set('services.factureaza.api_url', 'https://sandbox.factureaza.ro/graphql');
+
+        Http::fake(function ($request) {
+            if (str_contains($request->data()['query'], 'updateInvoice')) {
+                return Http::response(['data' => ['updateInvoice' => [
+                    'id' => 'INV-ANNEX',
+                    'documentState' => 'open',
+                    'vatType' => 1,
+                    'vat' => 525.00,
+                    'totalNoVat' => 2500.00,
+                    'total' => 3025.00,
+                ]]]);
+            }
+
+            if (str_contains($request->data()['query'], 'submitInvoiceEfacturaUbl')) {
+                return Http::response(['data' => ['submitInvoiceEfacturaUbl' => [
+                    'efacturaTransaction' => 'TRANSACTION-ANNEX',
+                    'status' => 'processing',
+                    'submissionIndex' => 'INDEX-ANNEX',
+                ]]]);
+            }
+
+            return Http::response(['data' => ['createInvoice' => ['id' => 'INV-ANNEX']]]);
+        });
+
+        [$user, $company] = $this->company(withTemplate: true);
+        $annexTemplate = AnnexTemplate::query()->create([
+            'company_id' => $company->id,
+            ...$this->annexTemplateData(),
+        ]);
+
+        $response = $this->actingAs($user)->post(route('companies.invoices.store', $company), [
+            ...$this->invoiceData(),
+            'quantity' => '2',
+            'action' => 'submit',
+            'annex_enabled' => '1',
+            'annex_number' => 'PYN-10/2026',
+            'annex_date' => '2026-08-02',
+            'annex_tasks' => ['Implemented billing flow', 'Tested SPV submission'],
+        ]);
+
+        $invoice = $user->invoices()->firstOrFail();
+        $response->assertRedirect(route('invoices.annex.review', $invoice));
+        $this->assertTrue($invoice->annex_enabled);
+        $this->assertSame($annexTemplate->id, $invoice->annex_template_id);
+        $this->assertSame(['Implemented billing flow', 'Tested SPV submission'], $invoice->annex_tasks);
+        $this->assertSame('NECU UP S.R.L.', $invoice->annex_template_snapshot['provider_name']);
+
+        $this->actingAs($user)
+            ->get(route('invoices.annex.review', $invoice))
+            ->assertOk()
+            ->assertSee('PYN-10/2026')
+            ->assertSee('Implemented billing flow')
+            ->assertSee('2.500,00 lei + TVA')
+            ->assertSee('Emit + send to SPV');
+
+        $this->actingAs($user)
+            ->post(route('invoices.emit', $invoice))
+            ->assertRedirect(route('invoices.annex.review', $invoice))
+            ->assertSessionHas('error', fn (string $message): bool => str_contains($message, 'confirm'));
+
+        $this->assertSame('factureaza_draft', $invoice->fresh()->status);
+        Http::assertSentCount(1);
+
+        $this->actingAs($user)
+            ->post(route('invoices.emit', $invoice), ['confirm_annex' => '1'])
+            ->assertRedirect(route('invoices.annex.review', $invoice))
+            ->assertSessionHas('error', fn (string $message): bool => str_contains($message, 'DigiSign'));
+
+        $invoice->update(['annex_signature_status' => 'verified']);
+
+        $this->actingAs($user)
+            ->post(route('invoices.emit', $invoice), ['confirm_annex' => '1'])
+            ->assertRedirect(route('invoices.index'));
+
+        $invoice->refresh();
+        $this->assertSame('spv_submitted', $invoice->status);
+        $this->assertNotNull($invoice->annex_reviewed_at);
+        Http::assertSentCount(4);
+    }
+
+    public function test_the_annex_pdf_can_be_downloaded_for_digisign_signing(): void
+    {
+        Storage::fake('local');
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+
+        $this->assertStringNotContainsString(
+            'Document ID:',
+            view('invoices.annex-pdf', compact('invoice'))->render(),
+        );
+
+        $legacyPath = 'annexes/'.$user->id.'/unsigned/invoice-'.$invoice->id.'-annex.pdf';
+        Storage::disk('local')->put($legacyPath, '%PDF legacy Document ID');
+        $invoice->update([
+            'annex_unsigned_pdf_path' => $legacyPath,
+            'annex_unsigned_pdf_hash' => hash('sha256', '%PDF legacy Document ID'),
+        ]);
+
+        $response = $this->actingAs($user)->get(route('invoices.annex.pdf', $invoice));
+
+        $response->assertOk();
+        $this->assertSame('application/pdf', $response->headers->get('content-type'));
+        $invoice->refresh();
+        $this->assertNotNull($invoice->annex_unsigned_pdf_hash);
+        $this->assertStringEndsWith('-annex-v2.pdf', $invoice->annex_unsigned_pdf_path);
+        Storage::disk('local')->assertMissing($legacyPath);
+        Storage::disk('local')->assertExists($invoice->annex_unsigned_pdf_path);
+        $this->assertStringStartsWith('%PDF-', Storage::disk('local')->get($invoice->annex_unsigned_pdf_path));
+    }
+
+    public function test_a_verified_digisign_pdf_is_stored_privately_for_the_invoice_account(): void
+    {
+        Storage::fake('local');
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+        $this->actingAs($user)->get(route('invoices.annex.pdf', $invoice));
+        $invoice->refresh();
+        $unsigned = Storage::disk('local')->get($invoice->annex_unsigned_pdf_path);
+        $signed = $unsigned."\n% DigiSign incremental signature test";
+
+        $this->mock(PdfSignatureVerifier::class, function ($mock): void {
+            $mock->shouldReceive('verify')->once()->andReturn([
+                'signer_name' => 'Constantin Necula',
+                'serial' => 'ABC123',
+                'issuer' => 'CN=DigiSign Qualified CA',
+                'valid_from' => Carbon::parse('2026-01-01'),
+                'valid_to' => Carbon::parse('2027-01-01'),
+            ]);
+        });
+
+        $this->actingAs($user)->post(route('invoices.annex.signature.store', $invoice), [
+            'signed_annex' => UploadedFile::fake()->createWithContent('anexa-semnata.pdf', $signed),
+        ])->assertRedirect(route('invoices.annex.review', $invoice));
+
+        $invoice->refresh();
+        $this->assertSame('verified', $invoice->annex_signature_status);
+        $this->assertSame('Constantin Necula', $invoice->annex_signer_name);
+        $this->assertSame('digisign_usb', $invoice->annex_signature_provider);
+        Storage::disk('local')->assertExists($invoice->annex_signed_pdf_path);
+
+        $this->actingAs($user)
+            ->get(route('invoices.annex.signature.download', $invoice))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_a_signed_pdf_from_another_annex_is_rejected(): void
+    {
+        Storage::fake('local');
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+        $this->actingAs($user)->get(route('invoices.annex.pdf', $invoice));
+
+        $this->actingAs($user)->post(route('invoices.annex.signature.store', $invoice), [
+            'signed_annex' => UploadedFile::fake()->createWithContent('wrong.pdf', "%PDF-1.7\nAnother document"),
+        ])->assertSessionHasErrors('signed_annex');
+
+        $this->assertNull($invoice->fresh()->annex_signed_pdf_path);
+    }
+
+    public function test_invoice_annex_changes_do_not_modify_the_company_template(): void
+    {
+        [$user, $company] = $this->company(withTemplate: true);
+        AnnexTemplate::query()->create([
+            'company_id' => $company->id,
+            ...$this->annexTemplateData(),
+        ]);
+
+        $invoice = $user->invoices()->create([
+            ...$this->invoiceData(),
+            'company_id' => $company->id,
+            'invoice_template_id' => $company->invoiceTemplate->id,
+            'annex_template_id' => $company->annexTemplate->id,
+            'status' => 'factureaza_draft',
+            'factureaza_invoice_id' => 'INV-EDIT',
+            'annex_enabled' => true,
+            'annex_number' => 'PYN-1/2026',
+            'annex_date' => '2026-08-02',
+            'annex_tasks' => ['Original task'],
+            'annex_template_snapshot' => [
+                'contract_number' => '6',
+                'contract_date' => '2025-09-01',
+                'provider_name' => 'NECU UP S.R.L.',
+                'beneficiary_name' => 'Acme SRL',
+                'payment_terms_days' => 5,
+                'copies' => 2,
+            ],
+        ]);
+
+        $this->actingAs($user)->put(route('invoices.annex.update', $invoice), [
+            'annex_enabled' => '1',
+            'annex_number' => 'PYN-2/2026',
+            'annex_date' => '2026-08-03',
+            'annex_tasks' => ['Invoice-specific task'],
+            'contract_number' => '7',
+            'contract_date' => '2025-09-02',
+            'provider_name' => 'NECU UP S.R.L.',
+            'beneficiary_name' => 'Acme SRL',
+            'payment_terms_days' => '10',
+            'copies' => '2',
+        ])->assertRedirect(route('invoices.annex.review', $invoice));
+
+        $this->assertSame(['Invoice-specific task'], $invoice->fresh()->annex_tasks);
+        $this->assertSame(5, $company->annexTemplate->fresh()->payment_terms_days);
+    }
+
     public function test_users_cannot_open_another_users_company_workflow(): void
     {
         Http::fake();
@@ -461,6 +872,20 @@ class InvoiceWorkflowTest extends TestCase
 
         $this->actingAs($otherUser)
             ->get(route('companies.invoices.create', $company))
+            ->assertNotFound();
+
+        $this->actingAs($otherUser)
+            ->get(route('companies.annex-template.edit', $company))
+            ->assertNotFound();
+
+        $this->actingAs($otherUser)
+            ->postJson(route('companies.annex-tasks.import', $company), [
+                'tasks_file' => UploadedFile::fake()->createWithContent('tasks.json', '["Private task"]'),
+            ])
+            ->assertNotFound();
+
+        $this->actingAs($otherUser)
+            ->get(route('invoices.annex.review', $invoice))
             ->assertNotFound();
 
         $this->actingAs($otherUser)
@@ -513,7 +938,7 @@ class InvoiceWorkflowTest extends TestCase
         return [
             'currency' => 'RON',
             'factureaza_series_id' => '1061105506',
-            'vat_type' => '2',
+            'vat_type' => '1',
             'description' => 'Monthly consulting',
             'unit' => 'buc',
             'quantity' => '1',
@@ -532,7 +957,7 @@ class InvoiceWorkflowTest extends TestCase
             'document_date' => '2026-08-02',
             'currency' => 'RON',
             'factureaza_series_id' => '1061105506',
-            'vat_type' => '2',
+            'vat_type' => '1',
             'description' => 'Monthly consulting',
             'unit' => 'buc',
             'quantity' => '1',
@@ -545,6 +970,20 @@ class InvoiceWorkflowTest extends TestCase
         ];
     }
 
+    /** @return array<string, mixed> */
+    private function annexTemplateData(): array
+    {
+        return [
+            'number_prefix' => 'PYN',
+            'contract_number' => '6',
+            'contract_date' => '2025-09-01',
+            'provider_name' => 'NECU UP S.R.L.',
+            'beneficiary_name' => 'Acme SRL',
+            'payment_terms_days' => 5,
+            'copies' => 2,
+        ];
+    }
+
     private function createSeries(User $user, string $id, string $prefix, string $year): InvoiceSeries
     {
         return InvoiceSeries::query()->create([
@@ -554,6 +993,35 @@ class InvoiceWorkflowTest extends TestCase
             'year' => $year,
             'counter_current' => 1,
             'synced_at' => now(),
+        ]);
+    }
+
+    private function annexInvoice(User $user, Company $company): Invoice
+    {
+        $annexTemplate = AnnexTemplate::query()->create([
+            'company_id' => $company->id,
+            ...$this->annexTemplateData(),
+        ]);
+
+        return $user->invoices()->create([
+            ...$this->invoiceData(),
+            'company_id' => $company->id,
+            'invoice_template_id' => $company->invoiceTemplate->id,
+            'annex_template_id' => $annexTemplate->id,
+            'factureaza_invoice_id' => 'INV-PDF',
+            'status' => 'factureaza_draft',
+            'annex_enabled' => true,
+            'annex_number' => 'PYN-10/2026',
+            'annex_date' => '2026-08-02',
+            'annex_tasks' => ['Implemented billing flow', 'Tested SPV submission'],
+            'annex_template_snapshot' => [
+                'contract_number' => '6',
+                'contract_date' => '2025-09-01',
+                'provider_name' => 'NECU UP S.R.L.',
+                'beneficiary_name' => 'Acme SRL',
+                'payment_terms_days' => 5,
+                'copies' => 2,
+            ],
         ]);
     }
 }

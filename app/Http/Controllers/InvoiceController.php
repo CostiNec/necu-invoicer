@@ -17,7 +17,7 @@ class InvoiceController extends Controller
     public function create(Request $request, Company $company): View|RedirectResponse
     {
         $this->ensureOwnership($request, $company);
-        $company->load('invoiceTemplate');
+        $company->load(['invoiceTemplate', 'annexTemplate']);
 
         if (! $company->invoiceTemplate) {
             return redirect()
@@ -36,14 +36,22 @@ class InvoiceController extends Controller
             $company->invoiceTemplate->factureaza_series_id,
             $documentDate,
         );
+        $defaultAnnexNumber = $company->annexTemplate
+            ? sprintf(
+                '%s-%d/%s',
+                $company->annexTemplate->number_prefix,
+                $company->invoices()->count() + 1,
+                Carbon::parse($documentDate)->format('Y'),
+            )
+            : null;
 
-        return view('invoices.create', compact('company', 'invoiceSeries', 'documentDate', 'defaultSeriesId'));
+        return view('invoices.create', compact('company', 'invoiceSeries', 'documentDate', 'defaultSeriesId', 'defaultAnnexNumber'));
     }
 
     public function store(Request $request, Company $company): RedirectResponse
     {
         $this->ensureOwnership($request, $company);
-        $company->load('invoiceTemplate');
+        $company->load(['invoiceTemplate', 'annexTemplate']);
         abort_unless($company->invoiceTemplate, 422);
 
         $validated = $request->validate([
@@ -61,6 +69,11 @@ class InvoiceController extends Controller
             'due_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
             'upper_annotation' => ['nullable', 'string', 'max:5000'],
             'lower_annotation' => ['nullable', 'string', 'max:5000'],
+            'annex_enabled' => ['nullable', 'boolean'],
+            'annex_number' => ['required_if:annex_enabled,1', 'nullable', 'string', 'max:100'],
+            'annex_date' => ['required_if:annex_enabled,1', 'nullable', 'date'],
+            'annex_tasks' => ['required_if:annex_enabled,1', 'nullable', 'array', 'min:1', 'max:'.config('annex.task_import.max_tasks')],
+            'annex_tasks.*' => ['required', 'string', 'max:500'],
             'annex' => ['nullable', 'file', 'mimes:pdf,doc,docx,xls,xlsx', 'max:10240'],
             'send_email_requested' => ['nullable', 'boolean'],
         ]);
@@ -88,12 +101,47 @@ class InvoiceController extends Controller
             ? ''
             : ' The series was automatically changed to match the invoice year.';
 
+        $annexEnabled = $request->boolean('annex_enabled');
+
+        if ($annexEnabled && ! $company->annexTemplate) {
+            throw ValidationException::withMessages([
+                'annex_enabled' => 'Create an annex template for this company before including an annex.',
+            ]);
+        }
+
+        $annexTasks = $annexEnabled
+            ? collect($validated['annex_tasks'] ?? [])->map(fn (string $task): string => trim($task))->filter()->values()->all()
+            : null;
+        $annexTemplate = $company->annexTemplate;
         $action = $validated['action'];
-        unset($validated['action'], $validated['annex']);
+        unset(
+            $validated['action'],
+            $validated['annex'],
+            $validated['annex_enabled'],
+            $validated['annex_number'],
+            $validated['annex_date'],
+            $validated['annex_tasks'],
+        );
         $validated['currency'] = strtoupper($validated['currency']);
         $validated['send_email_requested'] = $request->boolean('send_email_requested');
         $validated['invoice_template_id'] = $company->invoiceTemplate->id;
         $validated['status'] = 'draft';
+        $validated['annex_enabled'] = $annexEnabled;
+
+        if ($annexEnabled && $annexTemplate) {
+            $validated['annex_template_id'] = $annexTemplate->id;
+            $validated['annex_number'] = $request->string('annex_number')->trim()->toString();
+            $validated['annex_date'] = $request->date('annex_date');
+            $validated['annex_tasks'] = $annexTasks;
+            $validated['annex_template_snapshot'] = [
+                'contract_number' => $annexTemplate->contract_number,
+                'contract_date' => $annexTemplate->contract_date?->format('Y-m-d'),
+                'provider_name' => $annexTemplate->provider_name,
+                'beneficiary_name' => $annexTemplate->beneficiary_name,
+                'payment_terms_days' => $annexTemplate->payment_terms_days,
+                'copies' => $annexTemplate->copies,
+            ];
+        }
 
         if ($request->hasFile('annex')) {
             $validated['annex_path'] = $request->file('annex')->store('annexes/'.$request->user()->id);
@@ -133,7 +181,7 @@ class InvoiceController extends Controller
             $message .= ' Annex/email preferences were saved locally and are not transmitted yet.';
         }
 
-        return redirect()->route('invoices.index')->with('success', $message);
+        return redirect()->route('invoices.annex.review', $invoice)->with('success', $message);
     }
 
     private function ensureOwnership(Request $request, Company $company): void

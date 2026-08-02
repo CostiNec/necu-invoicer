@@ -21,6 +21,31 @@ class InvoiceEmissionController extends Controller
         $client = new FactureazaClient;
 
         if ($invoice->status === 'factureaza_draft') {
+            if ($invoice->annex_enabled && ! $request->boolean('confirm_annex')) {
+                return redirect()->route('invoices.annex.review', $invoice)->with(
+                    'error',
+                    'Review the annex preview and confirm it before issuing the invoice.',
+                );
+            }
+
+            if ($invoice->annex_enabled && empty($invoice->annex_tasks)) {
+                return redirect()->route('invoices.annex.review', $invoice)->with(
+                    'error',
+                    'The annex must contain at least one task before issuing the invoice.',
+                );
+            }
+
+            if ($invoice->annex_enabled && config('annex.signature.required') && $invoice->annex_signature_status !== 'verified') {
+                return redirect()->route('invoices.annex.review', $invoice)->with(
+                    'error',
+                    'Upload and verify the DigiSign-qualified signed annex PDF before issuing the invoice.',
+                );
+            }
+
+            if ($invoice->annex_enabled) {
+                $invoice->update(['annex_reviewed_at' => now()]);
+            }
+
             try {
                 $result = $client->emitInvoice($invoice);
 

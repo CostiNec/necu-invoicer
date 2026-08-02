@@ -26,6 +26,9 @@
                         @if ($invoice->factureaza_invoice_id)
                             <p class="mt-1 text-xs text-slate-400">Facturează ID · {{ $invoice->factureaza_invoice_id }}</p>
                         @endif
+                        @if ($invoice->annex_enabled)
+                            <p class="mt-1 text-xs font-medium text-amber-700">Annex {{ $invoice->annex_number }} · {{ count($invoice->annex_tasks ?? []) }} {{ Str::plural('task', count($invoice->annex_tasks ?? [])) }}</p>
+                        @endif
                     </div>
                     <p class="text-sm font-semibold text-slate-900">{{ number_format((float) $invoice->amount, 2) }} {{ $invoice->currency }}</p>
                     @php
@@ -44,10 +47,12 @@
                         };
                     @endphp
                     <span class="w-fit rounded-full px-2.5 py-1 text-xs font-semibold {{ $statusClass }}">{{ $statusLabel }}</span>
-                    @if (in_array($invoice->status, ['factureaza_draft', 'emitted'], true))
-                        <form method="POST" action="{{ route('invoices.emit', $invoice) }}" @if ($invoice->status === 'factureaza_draft') onsubmit="return confirm('Emit this invoice and submit it to SPV? Issuing the invoice cannot be undone here.')" @endif>
+                    @if ($invoice->status === 'factureaza_draft')
+                        <a href="{{ route('invoices.annex.review', $invoice) }}" class="rounded-full bg-amber-500 px-4 py-2 text-center text-xs font-semibold text-amber-950 transition hover:bg-amber-400">Review invoice & annex</a>
+                    @elseif ($invoice->status === 'emitted')
+                        <form method="POST" action="{{ route('invoices.emit', $invoice) }}">
                             @csrf
-                            <button class="rounded-full bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-700">{{ $invoice->status === 'factureaza_draft' ? 'Emit + send to SPV' : 'Retry SPV submission' }}</button>
+                            <button class="rounded-full bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-700">Retry SPV submission</button>
                         </form>
                     @else
                         <span></span>

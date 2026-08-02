@@ -63,6 +63,7 @@
                                     @else
                                         <a href="{{ route('companies.template.edit', $company) }}" class="rounded-full bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800">Create template</a>
                                     @endif
+                                    <a href="{{ route('companies.annex-template.edit', $company) }}" class="rounded-full border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-800 transition hover:border-amber-300">{{ $company->annexTemplate ? 'Edit annex' : 'Add annex' }}</a>
                                     <form method="POST" action="{{ route('companies.destroy', $company) }}" onsubmit="return confirm('Delete this company and all of its local invoice records?')">
                                         @csrf
                                         @method('DELETE')
@@ -72,6 +73,7 @@
                             </div>
                             <div class="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500">
                                 <span class="rounded-full px-2.5 py-1 font-semibold {{ $company->invoiceTemplate ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700' }}">{{ $company->invoiceTemplate ? 'Template ready' : 'Template needed' }}</span>
+                                <span class="rounded-full px-2.5 py-1 font-semibold {{ $company->annexTemplate ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-500' }}">{{ $company->annexTemplate ? 'Annex ready' : 'No annex template' }}</span>
                                 <span>{{ $company->invoices_count }} local {{ Str::plural('invoice', $company->invoices_count) }}</span>
                                 @if ($company->synced_at)
                                     <span>Synced from Facturează</span>
