@@ -113,6 +113,62 @@ class FactureazaClient
         return $data['createInvoice'];
     }
 
+    /** @return array{id: string} */
+    public function updateInvoice(Invoice $invoice): array
+    {
+        $data = $this->request(<<<'GRAPHQL'
+            mutation UpdateInvoice(
+                $id: String!
+                $currency: String
+                $documentSeriesId: String
+                $documentDate: String
+                $dueDays: String
+                $vatType: String
+                $upperAnnotation: String
+                $lowerAnnotation: String
+                $documentPositions: [DocumentPositionAttributes!]!
+            ) {
+                updateInvoice(
+                    id: $id
+                    currency: $currency
+                    documentSeriesId: $documentSeriesId
+                    documentDate: $documentDate
+                    dueDays: $dueDays
+                    vatType: $vatType
+                    upperAnnotation: $upperAnnotation
+                    lowerAnnotation: $lowerAnnotation
+                    documentPositionsUpdatePolicy: "replace"
+                    documentPositions: $documentPositions
+                ) {
+                    id
+                }
+            }
+            GRAPHQL, [
+            'id' => $invoice->factureaza_invoice_id,
+            'currency' => $invoice->currency,
+            'documentSeriesId' => $invoice->factureaza_series_id,
+            'documentDate' => $invoice->document_date->format('Y-m-d'),
+            'dueDays' => $invoice->due_days === null ? null : (string) $invoice->due_days,
+            'vatType' => $invoice->vat_type,
+            'upperAnnotation' => $invoice->upper_annotation,
+            'lowerAnnotation' => $invoice->lower_annotation,
+            'documentPositions' => [[
+                'description' => $invoice->description,
+                'unit' => $invoice->unit,
+                'unitCount' => (string) $invoice->quantity,
+                'price' => (string) $invoice->amount,
+                'vat' => (string) $invoice->vat_rate,
+                'productCode' => $invoice->product_code,
+            ]],
+        ]);
+
+        if (! isset($data['updateInvoice']['id'])) {
+            throw new FactureazaException('Facturează did not confirm that the draft was updated.');
+        }
+
+        return $data['updateInvoice'];
+    }
+
     /** @return array{id: string, documentState: string|null, vatType: int|null, vat: float|null, totalNoVat: float|null, total: float|null} */
     public function emitInvoice(Invoice $invoice): array
     {

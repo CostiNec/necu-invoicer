@@ -8,6 +8,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceSeries;
 use App\Models\InvoiceTemplate;
 use App\Models\User;
+use App\Services\Signatures\LocalPkcs11PdfSigner;
 use App\Services\Signatures\PdfSignatureVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -437,7 +438,108 @@ class InvoiceWorkflowTest extends TestCase
             ->get(route('invoices.index'))
             ->assertOk()
             ->assertSee('Facturează draft')
-            ->assertSeeText('Review invoice & annex');
+            ->assertSeeText('Edit invoice & annex');
+    }
+
+    public function test_clicking_an_invoice_opens_the_invoice_and_annex_edit_page(): void
+    {
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $user->invoices()->create([
+            ...$this->invoiceData(),
+            'company_id' => $company->id,
+            'invoice_template_id' => $company->invoiceTemplate->id,
+            'status' => 'draft',
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('invoices.index'))
+            ->assertOk()
+            ->assertSee(route('invoices.edit', $invoice), false);
+
+        $this->actingAs($user)
+            ->get(route('invoices.edit', $invoice))
+            ->assertOk()
+            ->assertSeeText('Edit invoice data')
+            ->assertSeeText('Save invoice changes')
+            ->assertSee('value="Monthly consulting"', false);
+    }
+
+    public function test_invoice_changes_update_the_factureaza_draft_and_invalidate_the_signed_annex(): void
+    {
+        Storage::fake('local');
+        config()->set('services.factureaza.api_key', 'secret-key');
+        config()->set('services.factureaza.api_url', 'https://sandbox.factureaza.ro/graphql');
+
+        Http::fake([
+            'https://sandbox.factureaza.ro/graphql' => Http::response([
+                'data' => ['updateInvoice' => ['id' => 'INV-PDF']],
+            ]),
+        ]);
+
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+        $unsignedPath = 'annexes/'.$user->id.'/unsigned/old.pdf';
+        $signedPath = 'annexes/'.$user->id.'/signed/old.pdf';
+        Storage::disk('local')->put($unsignedPath, '%PDF unsigned');
+        Storage::disk('local')->put($signedPath, '%PDF signed');
+        $invoice->update([
+            'annex_unsigned_pdf_path' => $unsignedPath,
+            'annex_unsigned_pdf_hash' => hash('sha256', '%PDF unsigned'),
+            'annex_signed_pdf_path' => $signedPath,
+            'annex_signature_status' => 'verified',
+            'annex_signer_name' => 'Constantin Necula',
+        ]);
+
+        $this->actingAs($user)->put(route('invoices.update', $invoice), [
+            ...$this->invoiceData(),
+            'description' => 'Updated consulting work',
+            'quantity' => '2',
+            'amount' => '975.50',
+            'send_email_requested' => '1',
+        ])->assertRedirect(route('invoices.edit', $invoice));
+
+        $invoice->refresh();
+        $this->assertSame('Updated consulting work', $invoice->description);
+        $this->assertSame('2.000', $invoice->quantity);
+        $this->assertSame('975.50', $invoice->amount);
+        $this->assertTrue($invoice->send_email_requested);
+        $this->assertSame('unsigned', $invoice->annex_signature_status);
+        $this->assertNull($invoice->annex_signed_pdf_path);
+        $this->assertNull($invoice->annex_signer_name);
+        Storage::disk('local')->assertMissing($unsignedPath);
+        Storage::disk('local')->assertMissing($signedPath);
+
+        Http::assertSent(function ($request): bool {
+            $data = $request->data();
+
+            return str_contains($data['query'], 'mutation UpdateInvoice')
+                && $data['variables']['id'] === 'INV-PDF'
+                && $data['variables']['documentPositions'][0]['description'] === 'Updated consulting work'
+                && $data['variables']['documentPositions'][0]['unitCount'] === '2.000'
+                && $data['variables']['documentPositions'][0]['price'] === '975.50';
+        });
+    }
+
+    public function test_a_failed_factureaza_draft_update_keeps_the_local_invoice_unchanged(): void
+    {
+        config()->set('services.factureaza.api_key', 'secret-key');
+        config()->set('services.factureaza.api_url', 'https://sandbox.factureaza.ro/graphql');
+        Http::fake([
+            'https://sandbox.factureaza.ro/graphql' => Http::response([
+                'errors' => [['message' => 'Draft is locked']],
+            ]),
+        ]);
+
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+
+        $this->actingAs($user)->from(route('invoices.edit', $invoice))->put(route('invoices.update', $invoice), [
+            ...$this->invoiceData(),
+            'description' => 'Should not be saved',
+        ])->assertRedirect(route('invoices.edit', $invoice))
+            ->assertSessionHas('error', 'Draft is locked');
+
+        $this->assertSame('Monthly consulting', $invoice->fresh()->description);
     }
 
     public function test_submitting_automatically_uses_the_same_prefix_series_for_the_invoice_year(): void
@@ -757,6 +859,66 @@ class InvoiceWorkflowTest extends TestCase
         $this->assertStringStartsWith('%PDF-', Storage::disk('local')->get($invoice->annex_unsigned_pdf_path));
     }
 
+    public function test_the_annex_can_be_signed_directly_with_the_local_usb_token(): void
+    {
+        Storage::fake('local');
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+
+        $this->mock(LocalPkcs11PdfSigner::class, function ($mock): void {
+            $mock->shouldReceive('sign')->once()->andReturnUsing(
+                function (string $inputPath, string $outputPath, string $pin): array {
+                    $this->assertSame('2468', $pin);
+                    file_put_contents($outputPath, file_get_contents($inputPath)."\n% local DigiSign signature test");
+
+                    return ['ok' => true];
+                },
+            );
+        });
+        $this->mock(PdfSignatureVerifier::class, function ($mock): void {
+            $mock->shouldReceive('verify')->once()->andReturn([
+                'signer_name' => 'Constantin Necula',
+                'serial' => 'LOCAL123',
+                'issuer' => 'CN=DigiSign Qualified CA',
+                'valid_from' => Carbon::parse('2026-01-01'),
+                'valid_to' => Carbon::parse('2027-01-01'),
+            ]);
+        });
+
+        $this->actingAs($user)
+            ->post(route('invoices.annex.signature.local', $invoice), ['token_pin' => '2468'])
+            ->assertRedirect(route('invoices.annex.review', $invoice))
+            ->assertSessionHas('success');
+
+        $invoice->refresh();
+        $this->assertSame('verified', $invoice->annex_signature_status);
+        $this->assertSame('Constantin Necula', $invoice->annex_signer_name);
+        $this->assertSame('anexa-PYN-10-2026-semnata.pdf', $invoice->annex_signed_pdf_original_name);
+        Storage::disk('local')->assertExists($invoice->annex_signed_pdf_path);
+
+        $this->actingAs($user)
+            ->get(route('invoices.annex.review', $invoice))
+            ->assertOk()
+            ->assertSee('Sign with certificate')
+            ->assertSee('Download')
+            ->assertDontSee('Upload &amp; verify signature', false)
+            ->assertDontSee('Choose File');
+    }
+
+    public function test_local_usb_signing_requires_the_token_pin(): void
+    {
+        Storage::fake('local');
+        [$user, $company] = $this->company(withTemplate: true);
+        $invoice = $this->annexInvoice($user, $company);
+
+        $this->actingAs($user)
+            ->post(route('invoices.annex.signature.local', $invoice))
+            ->assertSessionHasErrors('token_pin');
+
+        $this->assertNull(session()->getOldInput('token_pin'));
+        $this->assertSame('unsigned', $invoice->fresh()->annex_signature_status);
+    }
+
     public function test_a_verified_digisign_pdf_is_stored_privately_for_the_invoice_account(): void
     {
         Storage::fake('local');
@@ -886,6 +1048,14 @@ class InvoiceWorkflowTest extends TestCase
 
         $this->actingAs($otherUser)
             ->get(route('invoices.annex.review', $invoice))
+            ->assertNotFound();
+
+        $this->actingAs($otherUser)
+            ->get(route('invoices.edit', $invoice))
+            ->assertNotFound();
+
+        $this->actingAs($otherUser)
+            ->put(route('invoices.update', $invoice), $this->invoiceData())
             ->assertNotFound();
 
         $this->actingAs($otherUser)

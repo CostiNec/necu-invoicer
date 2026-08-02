@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Company;
+use App\Models\Invoice;
 use App\Services\Factureaza\FactureazaClient;
 use App\Services\Factureaza\FactureazaException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -56,19 +58,7 @@ class InvoiceController extends Controller
 
         $validated = $request->validate([
             'action' => ['required', Rule::in(['draft', 'submit'])],
-            'document_date' => ['required', 'date'],
-            'currency' => ['required', 'string', 'size:3'],
-            'factureaza_series_id' => ['required', 'string', 'max:100'],
-            'vat_type' => ['required', Rule::in(array_map('strval', range(1, 11)))],
-            'description' => ['required', 'string', 'max:255'],
-            'unit' => ['required', 'string', 'max:30'],
-            'quantity' => ['required', 'numeric', 'gt:0', 'max:999999999'],
-            'amount' => ['required', 'numeric', 'min:0', 'max:999999999999.99'],
-            'vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
-            'product_code' => ['nullable', 'string', 'max:100'],
-            'due_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
-            'upper_annotation' => ['nullable', 'string', 'max:5000'],
-            'lower_annotation' => ['nullable', 'string', 'max:5000'],
+            ...$this->invoiceRules(),
             'annex_enabled' => ['nullable', 'boolean'],
             'annex_number' => ['required_if:annex_enabled,1', 'nullable', 'string', 'max:100'],
             'annex_date' => ['required_if:annex_enabled,1', 'nullable', 'date'],
@@ -184,9 +174,120 @@ class InvoiceController extends Controller
         return redirect()->route('invoices.annex.review', $invoice)->with('success', $message);
     }
 
+    public function update(Request $request, Invoice $invoice): RedirectResponse
+    {
+        $this->ensureInvoiceOwnership($request, $invoice);
+
+        if (! in_array($invoice->status, ['draft', 'failed', 'factureaza_draft'], true)) {
+            return redirect()->route('invoices.edit', $invoice)->with('error', 'An emitted invoice can no longer be edited.');
+        }
+
+        $validated = $request->validate($this->invoiceRules());
+        $requestedSeriesId = $validated['factureaza_series_id'];
+        $resolvedSeriesId = $this->resolveSeriesForDate(
+            $request,
+            $requestedSeriesId,
+            $validated['document_date'],
+        );
+
+        if ($resolvedSeriesId === null) {
+            $selectedSeries = $request->user()->invoiceSeries()
+                ->where('factureaza_series_id', $requestedSeriesId)
+                ->first();
+            $documentYear = Carbon::parse($validated['document_date'])->format('Y');
+
+            throw ValidationException::withMessages([
+                'factureaza_series_id' => 'The selected series'.($selectedSeries?->year ? ' is for '.$selectedSeries->year : '').'. Sync Facturează and choose a series for '.$documentYear.'.',
+            ]);
+        }
+
+        $validated['factureaza_series_id'] = $resolvedSeriesId;
+        $validated['currency'] = strtoupper($validated['currency']);
+        $validated['send_email_requested'] = $request->boolean('send_email_requested');
+        $invoice->load('company');
+        $updatedInvoice = clone $invoice;
+        $updatedInvoice->forceFill($validated);
+        $updatedInvoice->setRelation('company', $invoice->company);
+
+        if ($invoice->status === 'factureaza_draft' && filled($invoice->factureaza_invoice_id)) {
+            try {
+                (new FactureazaClient)->updateInvoice($updatedInvoice);
+            } catch (FactureazaException $exception) {
+                return back()->withInput()->with('error', $exception->getMessage());
+            }
+        }
+
+        $filesToDelete = array_filter([
+            $invoice->annex_unsigned_pdf_path,
+            $invoice->annex_signed_pdf_path,
+        ]);
+
+        $invoice->update([
+            ...$validated,
+            ...$this->invalidatedAnnexSignatureAttributes(),
+        ]);
+        Storage::disk('local')->delete($filesToDelete);
+
+        $seriesAdjustment = $requestedSeriesId === $resolvedSeriesId
+            ? ''
+            : ' The series was automatically changed to match the invoice year.';
+
+        return redirect()->route('invoices.edit', $invoice)->with(
+            'success',
+            'Invoice changes saved'.($invoice->status === 'factureaza_draft' ? ' locally and in Facturează' : ' locally').'.'.$seriesAdjustment,
+        );
+    }
+
     private function ensureOwnership(Request $request, Company $company): void
     {
         abort_unless($company->user_id === $request->user()->id, 404);
+    }
+
+    private function ensureInvoiceOwnership(Request $request, Invoice $invoice): void
+    {
+        abort_unless($invoice->user_id === $request->user()->id, 404);
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function invoiceRules(): array
+    {
+        return [
+            'document_date' => ['required', 'date'],
+            'currency' => ['required', 'string', 'size:3'],
+            'factureaza_series_id' => ['required', 'string', 'max:100'],
+            'vat_type' => ['required', Rule::in(array_map('strval', range(1, 11)))],
+            'description' => ['required', 'string', 'max:255'],
+            'unit' => ['required', 'string', 'max:30'],
+            'quantity' => ['required', 'numeric', 'gt:0', 'max:999999999'],
+            'amount' => ['required', 'numeric', 'min:0', 'max:999999999999.99'],
+            'vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'product_code' => ['nullable', 'string', 'max:100'],
+            'due_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
+            'upper_annotation' => ['nullable', 'string', 'max:5000'],
+            'lower_annotation' => ['nullable', 'string', 'max:5000'],
+            'send_email_requested' => ['nullable', 'boolean'],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function invalidatedAnnexSignatureAttributes(): array
+    {
+        return [
+            'annex_reviewed_at' => null,
+            'annex_unsigned_pdf_path' => null,
+            'annex_unsigned_pdf_hash' => null,
+            'annex_signed_pdf_path' => null,
+            'annex_signed_pdf_original_name' => null,
+            'annex_signature_status' => 'unsigned',
+            'annex_signature_provider' => null,
+            'annex_signer_name' => null,
+            'annex_signer_serial' => null,
+            'annex_certificate_issuer' => null,
+            'annex_certificate_valid_from' => null,
+            'annex_certificate_valid_to' => null,
+            'annex_signature_verified_at' => null,
+            'annex_signature_error' => null,
+        ];
     }
 
     private function resolveSeriesForDate(Request $request, string $seriesId, string $documentDate): ?string

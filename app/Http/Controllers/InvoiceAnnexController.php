@@ -14,8 +14,12 @@ class InvoiceAnnexController extends Controller
     {
         $this->ensureOwnership($request, $invoice);
         $invoice->load('company');
+        $invoiceSeries = $request->user()->invoiceSeries()
+            ->orderByDesc('year')
+            ->orderBy('prefix')
+            ->get();
 
-        return view('invoices.annex-review', compact('invoice'));
+        return view('invoices.annex-review', compact('invoice', 'invoiceSeries'));
     }
 
     public function update(Request $request, Invoice $invoice): RedirectResponse

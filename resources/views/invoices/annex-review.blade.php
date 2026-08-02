@@ -1,4 +1,4 @@
-<x-layouts.app title="Review annex — {{ $invoice->company->name }}">
+<x-layouts.app title="Invoice & annex — {{ $invoice->company->name }}">
     @php
         $snapshot = $invoice->annex_template_snapshot ?? [];
         $tasks = old('annex_tasks', $invoice->annex_tasks ?? []);
@@ -48,6 +48,92 @@
                         <div class="flex justify-between gap-4"><dt class="text-slate-500">Tariff in annex</dt><dd class="text-right font-semibold">{{ $tariff }} {{ $tariffCurrency }}{{ (float) $invoice->vat_rate > 0 ? ' + TVA' : '' }}</dd></div>
                     </dl>
                 </div>
+
+                @if ($editable)
+                    <form method="POST" action="{{ route('invoices.update', $invoice) }}" @if ($signatureVerified) onsubmit="return confirm('Changing invoice data will invalidate and remove the currently verified annex signature. Continue?')" @endif class="rounded-[1.75rem] border border-teal-200 bg-teal-50/60 p-6">
+                        @csrf
+                        @method('PUT')
+
+                        <div>
+                            <h2 class="font-semibold text-teal-950">Edit invoice data</h2>
+                            <p class="mt-1 text-xs leading-5 text-teal-700">For a Facturează draft, saving also updates the remote draft.</p>
+                        </div>
+
+                        <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+                            <div>
+                                <label for="invoice_amount" class="text-xs font-semibold text-teal-900">Amount / unit price</label>
+                                <input id="invoice_amount" name="amount" type="number" min="0" step="0.01" value="{{ old('amount', $invoice->amount) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_quantity" class="text-xs font-semibold text-teal-900">Quantity</label>
+                                <input id="invoice_quantity" name="quantity" type="number" min="0.001" step="0.001" value="{{ old('quantity', $invoice->quantity) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div class="sm:col-span-2 xl:col-span-1">
+                                <label for="invoice_description" class="text-xs font-semibold text-teal-900">Description</label>
+                                <input id="invoice_description" name="description" value="{{ old('description', $invoice->description) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_unit" class="text-xs font-semibold text-teal-900">Unit</label>
+                                <input id="invoice_unit" name="unit" value="{{ old('unit', $invoice->unit) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_product_code" class="text-xs font-semibold text-teal-900">Product code</label>
+                                <input id="invoice_product_code" name="product_code" value="{{ old('product_code', $invoice->product_code) }}" class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_document_date" class="text-xs font-semibold text-teal-900">Invoice date</label>
+                                <input id="invoice_document_date" name="document_date" type="date" value="{{ old('document_date', $invoice->document_date?->format('Y-m-d')) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_series" class="text-xs font-semibold text-teal-900">Invoice series</label>
+                                @if ($invoiceSeries->isNotEmpty())
+                                    <select id="invoice_series" name="factureaza_series_id" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                                        @foreach ($invoiceSeries as $series)
+                                            <option value="{{ $series->factureaza_series_id }}" @selected(old('factureaza_series_id', $invoice->factureaza_series_id) === $series->factureaza_series_id)>{{ $series->label() }}</option>
+                                        @endforeach
+                                    </select>
+                                @else
+                                    <input id="invoice_series" name="factureaza_series_id" value="{{ old('factureaza_series_id', $invoice->factureaza_series_id) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                                @endif
+                            </div>
+                            <div>
+                                <label for="invoice_currency" class="text-xs font-semibold text-teal-900">Currency</label>
+                                <input id="invoice_currency" name="currency" maxlength="3" value="{{ old('currency', $invoice->currency) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm uppercase outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_due_days" class="text-xs font-semibold text-teal-900">Payment due in days</label>
+                                <input id="invoice_due_days" name="due_days" type="number" min="0" max="3650" value="{{ old('due_days', $invoice->due_days) }}" class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div>
+                                <label for="invoice_vat_type" class="text-xs font-semibold text-teal-900">VAT mode</label>
+                                <select id="invoice_vat_type" name="vat_type" class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                                    @foreach ([1 => 'Standard VAT', 2 => 'Without VAT', 3 => 'VAT included', 4 => 'Exempt with deduction', 5 => 'Exempt without deduction', 6 => 'Reverse charge', 7 => 'Outside taxable base', 8 => 'Margin · travel', 9 => 'Margin · second-hand', 10 => 'Margin · art', 11 => 'Margin · collectibles'] as $value => $label)
+                                        <option value="{{ $value }}" @selected(old('vat_type', $invoice->vat_type) == $value)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div>
+                                <label for="invoice_vat_rate" class="text-xs font-semibold text-teal-900">VAT rate (%)</label>
+                                <input id="invoice_vat_rate" name="vat_rate" type="number" min="0" max="100" step="0.01" value="{{ old('vat_rate', $invoice->vat_rate) }}" required class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">
+                            </div>
+                            <div class="sm:col-span-2 xl:col-span-1">
+                                <label for="invoice_upper_annotation" class="text-xs font-semibold text-teal-900">Header note</label>
+                                <textarea id="invoice_upper_annotation" name="upper_annotation" rows="3" class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">{{ old('upper_annotation', $invoice->upper_annotation) }}</textarea>
+                            </div>
+                            <div class="sm:col-span-2 xl:col-span-1">
+                                <label for="invoice_lower_annotation" class="text-xs font-semibold text-teal-900">Footer note</label>
+                                <textarea id="invoice_lower_annotation" name="lower_annotation" rows="3" class="mt-2 w-full rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm outline-none focus:border-teal-500">{{ old('lower_annotation', $invoice->lower_annotation) }}</textarea>
+                            </div>
+                        </div>
+
+                        <label class="mt-5 flex cursor-pointer items-start gap-3 rounded-xl bg-white/80 p-3">
+                            <input name="send_email_requested" value="1" type="checkbox" @checked(old('send_email_requested', $invoice->send_email_requested)) class="mt-1 size-4 rounded border-teal-300 text-teal-600">
+                            <span class="text-xs font-semibold leading-5 text-teal-900">Send invoice by email when delivery is enabled</span>
+                        </label>
+
+                        <button class="mt-5 w-full rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-600">Save invoice changes</button>
+                    </form>
+                @endif
 
                 @if ($invoice->annex_enabled)
                     @if ($editable)
@@ -134,28 +220,40 @@
                                 <div><dt class="text-emerald-600">Certificate issuer</dt><dd class="mt-1 break-words font-semibold">{{ $invoice->annex_certificate_issuer }}</dd></div>
                                 <div><dt class="text-emerald-600">Certificate valid until</dt><dd class="mt-1 font-semibold">{{ $invoice->annex_certificate_valid_to?->format('d M Y H:i') }}</dd></div>
                             </dl>
-                            <a href="{{ route('invoices.annex.signature.download', $invoice) }}" class="mt-5 block w-full rounded-xl bg-white px-4 py-3 text-center text-sm font-semibold text-emerald-900 shadow-sm">Download verified signed PDF</a>
                         @else
-                            <ol class="mt-5 space-y-4 text-sm leading-6 text-sky-900">
-                                <li><strong>1.</strong> Download the exact annex PDF generated by this invoice.</li>
-                                <li><strong>2.</strong> Sign it using DigiSigner ONE, or Adobe Certificate Signing with your DigiSign USB token. Do not print or edit the PDF.</li>
-                                <li><strong>3.</strong> Upload the resulting PDF here. Its embedded signature and DigiSign issuer will be verified.</li>
-                            </ol>
+                            <p class="mt-5 text-sm leading-6 text-sky-900">Connect your DigiSign USB token, then sign this exact annex locally. Your PIN and private key are never stored.</p>
+                        @endif
 
-                            <a href="{{ route('invoices.annex.pdf', $invoice) }}" class="mt-5 block w-full rounded-xl bg-sky-600 px-4 py-3 text-center text-sm font-semibold text-white shadow-sm">Download PDF for DigiSign</a>
+                        @if ($invoice->annex_signature_error && ! $signatureVerified)
+                            <p class="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-xs leading-5 text-rose-700">{{ $invoice->annex_signature_error }}</p>
+                        @endif
 
-                            @if ($editable)
-                                <form method="POST" enctype="multipart/form-data" action="{{ route('invoices.annex.signature.store', $invoice) }}" class="mt-4 rounded-2xl bg-white/80 p-4">
+                        <div class="mt-5 grid grid-cols-2 gap-3">
+                            <button type="button" id="open-certificate-signing" @disabled(! $editable) class="rounded-xl bg-sky-600 px-3 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-300">Sign with certificate</button>
+                            <a href="{{ $signatureVerified ? route('invoices.annex.signature.download', $invoice) : route('invoices.annex.pdf', $invoice) }}" class="rounded-xl bg-white px-3 py-3 text-center text-sm font-semibold {{ $signatureVerified ? 'text-emerald-900' : 'text-sky-900' }} shadow-sm transition hover:bg-white/70">Download</a>
+                        </div>
+
+                        @if ($editable)
+                            <dialog id="certificate-signing-dialog" class="m-auto w-[min(92vw,28rem)] rounded-[1.75rem] border-0 bg-white p-0 text-slate-950 shadow-2xl backdrop:bg-slate-950/45">
+                                <form id="certificate-signing-form" method="POST" action="{{ route('invoices.annex.signature.local', $invoice) }}" class="p-7">
                                     @csrf
-                                    <label for="signed_annex" class="text-xs font-semibold text-sky-900">DigiSign-signed PDF</label>
-                                    <input id="signed_annex" name="signed_annex" type="file" accept="application/pdf,.pdf" required class="mt-3 block w-full text-xs text-sky-900 file:mr-3 file:rounded-full file:border-0 file:bg-sky-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-sky-900">
-                                    <button class="mt-4 w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white">Upload & verify signature</button>
-                                </form>
-                            @endif
+                                    <div class="flex items-start justify-between gap-4">
+                                        <div>
+                                            <p class="text-xs font-semibold uppercase tracking-[0.16em] text-sky-600">DigiSign USB/eToken</p>
+                                            <h3 class="mt-2 text-xl font-semibold">Sign this annex</h3>
+                                        </div>
+                                        <button type="button" id="close-certificate-signing" class="grid size-9 shrink-0 place-items-center rounded-full bg-slate-100 text-lg text-slate-500" aria-label="Close">×</button>
+                                    </div>
 
-                            @if ($invoice->annex_signature_error)
-                                <p class="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-xs leading-5 text-rose-700">{{ $invoice->annex_signature_error }}</p>
-                            @endif
+                                    <p class="mt-4 text-sm leading-6 text-slate-500">Connect the token and enter its PIN. Signing happens only on this Mac.</p>
+
+                                    <label for="token_pin" class="mt-5 block text-xs font-semibold text-slate-700">Token PIN</label>
+                                    <input id="token_pin" name="token_pin" type="password" inputmode="numeric" autocomplete="off" required maxlength="128" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-base tracking-[0.2em] outline-none focus:border-sky-500 focus:ring-4 focus:ring-sky-100">
+
+                                    <button id="submit-certificate-signing" class="mt-5 w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-800">Sign document</button>
+                                    <p id="certificate-signing-progress" class="mt-3 hidden text-center text-xs text-slate-500">Waiting for the USB token…</p>
+                                </form>
+                            </dialog>
                         @endif
                     </div>
                 @endif
@@ -233,6 +331,11 @@
             document.addEventListener('DOMContentLoaded', () => {
                 const list = document.getElementById('review-task-list');
                 const previewList = document.getElementById('preview-task-list');
+                const signingDialog = document.getElementById('certificate-signing-dialog');
+                const signingForm = document.getElementById('certificate-signing-form');
+                const pinInput = document.getElementById('token_pin');
+                const signingButton = document.getElementById('submit-certificate-signing');
+                const signingProgress = document.getElementById('certificate-signing-progress');
                 const formatDate = (value, separator = '.') => {
                     if (!value) return '';
                     const [year, month, day] = value.split('-');
@@ -290,6 +393,28 @@
                 });
 
                 document.querySelectorAll('.annex-live-field').forEach((input) => input.addEventListener('input', refreshPreview));
+
+                document.getElementById('open-certificate-signing')?.addEventListener('click', () => {
+                    signingDialog?.showModal();
+                    window.setTimeout(() => pinInput?.focus(), 50);
+                });
+                document.getElementById('close-certificate-signing')?.addEventListener('click', () => signingDialog?.close());
+                signingDialog?.addEventListener('close', () => {
+                    if (pinInput) pinInput.value = '';
+                });
+                signingForm?.addEventListener('submit', () => {
+                    if (signingButton) {
+                        signingButton.disabled = true;
+                        signingButton.textContent = 'Signing…';
+                        signingButton.classList.add('cursor-wait', 'bg-slate-700');
+                    }
+                    signingProgress?.classList.remove('hidden');
+                });
+
+                @if ($errors->has('token_pin'))
+                    signingDialog?.showModal();
+                @endif
+
                 bindRows();
                 refreshPreview();
             });

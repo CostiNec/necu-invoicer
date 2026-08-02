@@ -42,9 +42,12 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/companies/{company}/invoices/create', [InvoiceController::class, 'create'])->name('companies.invoices.create');
     Route::post('/companies/{company}/annex-tasks/import', AnnexTaskImportController::class)->name('companies.annex-tasks.import');
     Route::post('/companies/{company}/invoices', [InvoiceController::class, 'store'])->name('companies.invoices.store');
+    Route::get('/invoices/{invoice}', [InvoiceAnnexController::class, 'show'])->name('invoices.edit');
+    Route::put('/invoices/{invoice}', [InvoiceController::class, 'update'])->name('invoices.update');
     Route::get('/invoices/{invoice}/annex', [InvoiceAnnexController::class, 'show'])->name('invoices.annex.review');
     Route::put('/invoices/{invoice}/annex', [InvoiceAnnexController::class, 'update'])->name('invoices.annex.update');
     Route::get('/invoices/{invoice}/annex/pdf', InvoiceAnnexPdfController::class)->name('invoices.annex.pdf');
+    Route::post('/invoices/{invoice}/annex/signature/local', [InvoiceAnnexSignatureController::class, 'signLocal'])->name('invoices.annex.signature.local');
     Route::post('/invoices/{invoice}/annex/signature', [InvoiceAnnexSignatureController::class, 'store'])->name('invoices.annex.signature.store');
     Route::get('/invoices/{invoice}/annex/signature', [InvoiceAnnexSignatureController::class, 'download'])->name('invoices.annex.signature.download');
     Route::post('/invoices/{invoice}/emit', InvoiceEmissionController::class)->name('invoices.emit');

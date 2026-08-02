@@ -19,8 +19,9 @@
 
         <div class="mt-5 overflow-hidden rounded-[1.75rem] border border-slate-100 bg-white shadow-lg shadow-slate-900/[0.04]">
             @forelse ($invoices as $invoice)
-                <div class="grid gap-3 border-b border-slate-100 px-6 py-5 last:border-b-0 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
-                    <div>
+                <div class="group relative grid gap-3 border-b border-slate-100 px-6 py-5 transition last:border-b-0 hover:bg-slate-50/80 focus-within:bg-slate-50/80 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
+                    <a href="{{ route('invoices.edit', $invoice) }}" class="absolute inset-0 z-0 focus:outline-none" aria-label="Open invoice for {{ $invoice->company->name }}"></a>
+                    <div class="pointer-events-none relative z-[1]">
                         <p class="font-semibold text-slate-900">{{ $invoice->company->name }}</p>
                         <p class="mt-1 text-xs text-slate-500">{{ $invoice->description }} · {{ $invoice->document_date->format('d M Y') }}</p>
                         @if ($invoice->factureaza_invoice_id)
@@ -30,7 +31,7 @@
                             <p class="mt-1 text-xs font-medium text-amber-700">Annex {{ $invoice->annex_number }} · {{ count($invoice->annex_tasks ?? []) }} {{ Str::plural('task', count($invoice->annex_tasks ?? [])) }}</p>
                         @endif
                     </div>
-                    <p class="text-sm font-semibold text-slate-900">{{ number_format((float) $invoice->amount, 2) }} {{ $invoice->currency }}</p>
+                    <p class="pointer-events-none relative z-[1] text-sm font-semibold text-slate-900">{{ number_format((float) $invoice->amount, 2) }} {{ $invoice->currency }}</p>
                     @php
                         $statusLabel = match ($invoice->status) {
                             'factureaza_draft' => 'Facturează draft',
@@ -46,11 +47,11 @@
                             default => 'bg-slate-100 text-slate-600',
                         };
                     @endphp
-                    <span class="w-fit rounded-full px-2.5 py-1 text-xs font-semibold {{ $statusClass }}">{{ $statusLabel }}</span>
+                    <span class="pointer-events-none relative z-[1] w-fit rounded-full px-2.5 py-1 text-xs font-semibold {{ $statusClass }}">{{ $statusLabel }}</span>
                     @if ($invoice->status === 'factureaza_draft')
-                        <a href="{{ route('invoices.annex.review', $invoice) }}" class="rounded-full bg-amber-500 px-4 py-2 text-center text-xs font-semibold text-amber-950 transition hover:bg-amber-400">Review invoice & annex</a>
+                        <a href="{{ route('invoices.edit', $invoice) }}" class="relative z-10 rounded-full bg-amber-500 px-4 py-2 text-center text-xs font-semibold text-amber-950 transition hover:bg-amber-400">Edit invoice & annex</a>
                     @elseif ($invoice->status === 'emitted')
-                        <form method="POST" action="{{ route('invoices.emit', $invoice) }}">
+                        <form method="POST" action="{{ route('invoices.emit', $invoice) }}" class="relative z-10">
                             @csrf
                             <button class="rounded-full bg-teal-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-700">Retry SPV submission</button>
                         </form>
@@ -58,7 +59,7 @@
                         <span></span>
                     @endif
                     @if ($invoice->submission_error)
-                        <p class="text-xs text-rose-600 sm:col-span-4">{{ $invoice->submission_error }}</p>
+                        <p class="pointer-events-none relative z-[1] text-xs text-rose-600 sm:col-span-4">{{ $invoice->submission_error }}</p>
                     @endif
                 </div>
             @empty

@@ -31,9 +31,24 @@ The e-Factura values are Peppol/UBL codes. The defaults mean commercial invoice 
 
 The Facturează production account must also have its e-Factura/SPV integration activated. SPV processing is asynchronous: the emit action confirms that Facturează accepted the immediate submission request, not that ANAF has already completed validation.
 
-## Annexes and email
+## Annex signing
 
-An optional annex can already be uploaded and stored privately with the local invoice. The email checkbox is also persisted. Uploading the annex to Facturează and sending the invoice email are intentionally deferred to their next implementation phases; the interface states this explicitly and does not imply that either action was performed.
+Annexes can be signed directly with the DigiSign/SafeNet USB token connected to the Mac running the application. The **Sign with certificate** action asks for the token PIN, creates an embedded PAdES signature locally, verifies the resulting PDF, and stores the signed copy privately. The signed annex includes a visible signature field at the bottom-left of its final page; clicking that field in Adobe Acrobat/Reader opens the certificate and signature-validation details. The PIN is passed to the local signing process through standard input and is not persisted.
+
+Install the local signing dependency once:
+
+```bash
+/opt/homebrew/bin/python3.11 -m venv .venv
+.venv/bin/pip install -r requirements-signing.txt
+```
+
+The default SafeNet PKCS#11 module is `/usr/local/lib/libeTPkcs11.dylib`. Override `ANNEX_PKCS11_MODULE` when the middleware is installed elsewhere. Optional token and certificate labels can be configured through `ANNEX_PKCS11_TOKEN_LABEL` and `ANNEX_PKCS11_CERTIFICATE_LABEL`; when they are empty, the application discovers the connected token and signing certificate automatically.
+
+Keep the Laravel development server bound to `127.0.0.1` because the signing endpoint is designed for this local-only application.
+
+## Email
+
+The email checkbox is persisted. Sending the invoice email is intentionally deferred to a later implementation phase.
 
 ## Development
 

@@ -21,5 +21,14 @@ return [
             'trim',
             explode(',', env('ANNEX_SIGNATURE_ALLOWED_ISSUERS', 'DigiSign')),
         ))),
+        'local_signing' => [
+            'enabled' => env('ANNEX_LOCAL_SIGNING_ENABLED', true),
+            'python_binary' => env('ANNEX_LOCAL_SIGNING_PYTHON', '.venv/bin/python'),
+            'script' => env('ANNEX_LOCAL_SIGNING_SCRIPT', 'scripts/sign_pdf_pkcs11.py'),
+            'pkcs11_module' => env('ANNEX_PKCS11_MODULE', '/usr/local/lib/libeTPkcs11.dylib'),
+            'token_label' => env('ANNEX_PKCS11_TOKEN_LABEL'),
+            'certificate_label' => env('ANNEX_PKCS11_CERTIFICATE_LABEL'),
+            'timeout' => (int) env('ANNEX_LOCAL_SIGNING_TIMEOUT', 120),
+        ],
     ],
 ];
